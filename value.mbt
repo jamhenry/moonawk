@@ -1,0 +1,263 @@
+///|
+/// Runtime value of an AWK expression.
+///
+/// AWK distinguishes numbers, strings, and "numeric strings" (strnum):
+/// text that came from input and looks like a number. The distinction
+/// decides comparison and truthiness, so it is part of the representation
+/// instead of a flag on a string wrapper.
+#derive(Eq, @debug.Debug)
+pub(all) enum Value {
+  VUninit
+  VNum(Double)
+  VStr(String)
+  VStrnum(String)
+}
+
+///|
+pub fn v_num(n : Double) -> Value {
+  VNum(n)
+}
+
+///|
+pub fn v_str(s : String) -> Value {
+  VStr(s)
+}
+
+///|
+/// Wraps text that came from input: strnum when it looks numeric.
+pub fn v_input(s : String) -> Value {
+  if looks_numeric(s) {
+    VStrnum(s)
+  } else {
+    VStr(s)
+  }
+}
+
+///|
+fn value_is_space(c : Char) -> Bool {
+  c == ' ' ||
+  c == '\t' ||
+  c == '\n' ||
+  c == '\r' ||
+  c == '\u{B}' ||
+  c == '\u{C}'
+}
+
+///|
+fn char_is_digit(c : Char) -> Bool {
+  c >= '0' && c <= '9'
+}
+
+///|
+/// True when the whole string (surrounding blanks allowed) matches the
+/// POSIX numeric-string grammar.
+pub fn looks_numeric(s : String) -> Bool {
+  let cs = s.to_array()
+  let n = cs.length()
+  let mut i = 0
+  while i < n && value_is_space(cs[i]) {
+    i = i + 1
+  }
+  if i < n && (cs[i] == '+' || cs[i] == '-') {
+    i = i + 1
+  }
+  let mut digits = 0
+  while i < n && char_is_digit(cs[i]) {
+    digits = digits + 1
+    i = i + 1
+  }
+  if i < n && cs[i] == '.' {
+    i = i + 1
+    while i < n && char_is_digit(cs[i]) {
+      digits = digits + 1
+      i = i + 1
+    }
+  }
+  if digits == 0 {
+    return false
+  }
+  if i < n && (cs[i] == 'e' || cs[i] == 'E') {
+    let mut j = i + 1
+    if j < n && (cs[j] == '+' || cs[j] == '-') {
+      j = j + 1
+    }
+    let mut exp_digits = 0
+    while j < n && char_is_digit(cs[j]) {
+      exp_digits = exp_digits + 1
+      j = j + 1
+    }
+    if exp_digits == 0 {
+      return false
+    }
+    i = j
+  }
+  while i < n && value_is_space(cs[i]) {
+    i = i + 1
+  }
+  i == n
+}
+
+///|
+/// Numeric value of the longest numeric prefix, like strtod: leading blanks
+/// and a trailing exponent are accepted; no digits yields 0.
+pub fn parse_num_prefix(s : String) -> Double {
+  let cs = s.to_array()
+  let n = cs.length()
+  let mut i = 0
+  while i < n && value_is_space(cs[i]) {
+    i = i + 1
+  }
+  let mut negative = false
+  if i < n && (cs[i] == '+' || cs[i] == '-') {
+    negative = cs[i] == '-'
+    i = i + 1
+  }
+  let mut value = 0.0
+  let mut any = false
+  while i < n && char_is_digit(cs[i]) {
+    value = value * 10.0 + (cs[i].to_int() - 48).to_double()
+    any = true
+    i = i + 1
+  }
+  if i < n && cs[i] == '.' {
+    i = i + 1
+    let mut scale = 0.1
+    while i < n && char_is_digit(cs[i]) {
+      value = value + (cs[i].to_int() - 48).to_double() * scale
+      scale = scale * 0.1
+      any = true
+      i = i + 1
+    }
+  }
+  if !any {
+    return 0.0
+  }
+  if i < n && (cs[i] == 'e' || cs[i] == 'E') {
+    let mut j = i + 1
+    let mut exp_negative = false
+    if j < n && (cs[j] == '+' || cs[j] == '-') {
+      exp_negative = cs[j] == '-'
+      j = j + 1
+    }
+    let mut exp_digits = 0
+    let mut exponent = 0
+    while j < n && char_is_digit(cs[j]) {
+      if exponent < 400 {
+        exponent = exponent * 10 + (cs[j].to_int() - 48)
+      }
+      exp_digits = exp_digits + 1
+      j = j + 1
+    }
+    if exp_digits > 0 {
+      i = j
+      let mut scale = 1.0
+      let mut k = 0
+      while k < exponent {
+        scale = scale * 10.0
+        k = k + 1
+      }
+      if exp_negative {
+        value = value / scale
+      } else {
+        value = value * scale
+      }
+    }
+  }
+  if negative {
+    -value
+  } else {
+    value
+  }
+}
+
+///|
+pub fn Value::to_num(self : Value) -> Double {
+  match self {
+    VUninit => 0.0
+    VNum(n) => n
+    VStr(s) | VStrnum(s) => parse_num_prefix(s)
+  }
+}
+
+///|
+/// String conversion using CONVFMT (or OFMT for print); integral numbers
+/// bypass the format and print as integers.
+pub fn Value::to_str(self : Value, convfmt : String) -> String {
+  match self {
+    VUninit => ""
+    VNum(n) => format_number(n, convfmt)
+    VStr(s) | VStrnum(s) => s
+  }
+}
+
+///|
+pub fn Value::to_str_default(self : Value) -> String {
+  self.to_str("%.6g")
+}
+
+///|
+pub fn Value::is_pure_str(self : Value) -> Bool {
+  match self {
+    VStr(_) => true
+    _ => false
+  }
+}
+
+///|
+/// AWK truth: pure strings are true when non-empty, everything else is
+/// judged by its numeric value (so an input field "0" is false).
+pub fn Value::is_true(self : Value) -> Bool {
+  match self {
+    VUninit => false
+    VNum(n) => n != 0.0
+    VStrnum(s) => parse_num_prefix(s) != 0.0
+    VStr(s) => s.length() != 0
+  }
+}
+
+///|
+/// Byte-ordered string comparison; core's String Compare uses shortlex
+/// order, which does not match awk.
+pub fn strcmp_lex(a : String, b : String) -> Int32 {
+  let x = a.to_array()
+  let y = b.to_array()
+  let n = if x.length() < y.length() { x.length() } else { y.length() }
+  let mut i = 0
+  while i < n {
+    if x[i] < y[i] {
+      return -1
+    }
+    if x[i] > y[i] {
+      return 1
+    }
+    i = i + 1
+  }
+  if x.length() < y.length() {
+    -1
+  } else if x.length() > y.length() {
+    1
+  } else {
+    0
+  }
+}
+
+///|
+/// Comparison with POSIX coercion: string comparison when either side is a
+/// pure string, numeric comparison otherwise.
+pub fn Value::cmp(self : Value, other : Value) -> Int32 {
+  match (self, other) {
+    (VStr(_), _) | (_, VStr(_)) =>
+      strcmp_lex(self.to_str_default(), other.to_str_default())
+    _ => {
+      let a = self.to_num()
+      let b = other.to_num()
+      if a < b {
+        -1
+      } else if a > b {
+        1
+      } else {
+        0
+      }
+    }
+  }
+}

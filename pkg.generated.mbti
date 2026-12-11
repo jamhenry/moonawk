@@ -6,7 +6,25 @@ import {
 }
 
 // Values
+pub fn format_double(Double, String) -> String
+
+pub fn format_number(Double, String) -> String
+
+pub fn format_values(String, Array[Value], String) -> String
+
+pub fn looks_numeric(String) -> Bool
+
+pub fn parse_num_prefix(String) -> Double
+
 pub fn parse_program(String) -> Program raise ParseError
+
+pub fn strcmp_lex(String, String) -> Int32
+
+pub fn v_input(String) -> Value
+
+pub fn v_num(Double) -> Value
+
+pub fn v_str(String) -> Value
 
 pub fn version() -> String
 
@@ -232,6 +250,20 @@ pub(all) enum UnOp {
   UPos
   UNot
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Value {
+  VUninit
+  VNum(Double)
+  VStr(String)
+  VStrnum(String)
+}
+pub fn Value::cmp(Self, Self) -> Int32
+pub fn Value::is_pure_str(Self) -> Bool
+pub fn Value::is_true(Self) -> Bool
+pub fn Value::to_num(Self) -> Double
+pub fn Value::to_str(Self, String) -> String
+pub fn Value::to_str_default(Self) -> String
 
 // Type aliases
 
