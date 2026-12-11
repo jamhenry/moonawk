@@ -37,6 +37,10 @@ pub(all) suberror ParseError {
   ParseError(String)
 }
 
+pub(all) suberror RegexError {
+  RegexError(String)
+}
+
 // Types and methods
 pub(all) enum AssocOp {
   ASet
@@ -134,6 +138,14 @@ pub(all) enum Redirect {
   RAppend(Expr)
   RPipe(Expr)
 }
+
+pub struct Regex {
+  // private fields
+}
+pub fn Regex::compile(String) -> Self raise RegexError
+pub fn Regex::find(Self, String) -> (Int32, Int32)?
+pub fn Regex::find_from(Self, String, Int32) -> (Int32, Int32)?
+pub fn Regex::matches(Self, String) -> Bool
 
 pub(all) struct Rule {
   pattern : RulePattern
