@@ -15,18 +15,249 @@ fn print_usage() -> Unit {
 }
 
 ///|
-fn main {
-  let argv = @env.args()
-  if argv.length() > 1 {
-    let first = argv[1]
-    if first == "-V" || first == "--version" {
-      println("moonawk \{@lib.version()}")
-      return
+fn usage_error(msg : String) -> Unit {
+  eprintln("moonawk: \{msg}")
+  eprintln("Try 'moonawk --help' for more information.")
+  @env.exit(2)
+}
+
+///|
+fn unescape(s : String) -> String {
+  let cs = s.to_array()
+  let sb = StringBuilder()
+  let n = cs.length()
+  let mut i = 0
+  while i < n {
+    let c = cs[i]
+    if c == '\\' && i + 1 < n {
+      let e = cs[i + 1]
+      if e >= '0' && e <= '7' {
+        let mut value = 0
+        let mut digits = 0
+        while digits < 3 && i + 1 + digits < n {
+          let d = cs[i + 1 + digits]
+          if d < '0' || d > '7' {
+            break
+          }
+          value = value * 8 + (d.to_int() - '0'.to_int())
+          digits = digits + 1
+        }
+        sb.write_char(value.unsafe_to_char())
+        i = i + 1 + digits
+      } else {
+        let decoded = match e {
+          'n' => '\n'
+          't' => '\t'
+          'r' => '\r'
+          'a' => '\u{07}'
+          'b' => '\u{08}'
+          'f' => '\u{0C}'
+          'v' => '\u{0B}'
+          '\\' => '\\'
+          '"' => '"'
+          '/' => '/'
+          _ => e
+        }
+        sb.write_char(decoded)
+        i = i + 2
+      }
+    } else {
+      sb.write_char(c)
+      i = i + 1
     }
-    if first != "-h" && first != "--help" {
-      println("moonawk: program execution is not implemented yet (milestone 2)")
+  }
+  sb.to_string()
+}
+
+///|
+fn is_ident(name : String) -> Bool {
+  let cs = name.to_array()
+  if cs.length() == 0 {
+    return false
+  }
+  let first = cs[0]
+  let ok_first = (first >= 'a' && first <= 'z') ||
+    (first >= 'A' && first <= 'Z') ||
+    first == '_'
+  if !ok_first {
+    return false
+  }
+  let mut i = 1
+  while i < cs.length() {
+    let c = cs[i]
+    let ok = (c >= 'a' && c <= 'z') ||
+      (c >= 'A' && c <= 'Z') ||
+      (c >= '0' && c <= '9') ||
+      c == '_'
+    if !ok {
+      return false
+    }
+    i = i + 1
+  }
+  true
+}
+
+///|
+fn split_var_assignment(text : String) -> (String, String) {
+  let cs = text.to_array()
+  let mut i = 0
+  while i < cs.length() {
+    if cs[i] == '=' {
+      let name = String::from_array(cs[0:i])
+      if !is_ident(name) {
+        usage_error("invalid variable assignment '\{text}'")
+      }
+      return (name, String::from_array(cs[i + 1:cs.length()]))
+    }
+    i = i + 1
+  }
+  usage_error("invalid variable assignment '\{text}'")
+  ("", "")
+}
+
+///|
+fn read_program_file(path : String) -> String {
+  @fs.read_file_to_string(path) catch {
+    @fs.IOError(msg) => {
+      eprintln("moonawk: can't open program file '\{path}': \{msg}")
       @env.exit(2)
     }
   }
-  print_usage()
+}
+
+///|
+fn write_stdout(text : String) -> Unit {
+  @fs.write_string_to_file("/dev/stdout", text) catch {
+    @fs.IOError(_) => {
+      let n = text.length()
+      if n > 0 && text.code_unit_at(n - 1) == '\n' {
+        println(text[:n - 1].to_owned())
+      } else {
+        println(text)
+      }
+    }
+  }
+}
+
+///|
+fn run_awk(
+  prog_text : String,
+  operands : Array[String],
+  fs : String?,
+  assigns : Array[String],
+) -> Unit {
+  let prog = @lib.parse_program(prog_text) catch {
+    @lib.ParseError(msg) => {
+      eprintln("moonawk: syntax error: \{msg}")
+      @env.exit(2)
+    }
+  }
+  let interp = @lib.Interp::new(prog, operands)
+  if fs is Some(f) {
+    let sep = if f == "t" { "\t" } else { f }
+    interp.assign_global("FS", unescape(sep)) catch {
+      @lib.AwkError(msg) => usage_error(msg)
+      _ => usage_error("invalid -F value")
+    }
+  }
+  let mut i = 0
+  while i < assigns.length() {
+    let (name, value) = split_var_assignment(assigns[i])
+    interp.assign_global(name, unescape(value)) catch {
+      @lib.AwkError(msg) => usage_error(msg)
+      _ => usage_error("invalid -v assignment")
+    }
+    i = i + 1
+  }
+  interp.run() catch {
+    @lib.AwkError(msg) => {
+      eprintln("moonawk: \{msg}")
+      @env.exit(2)
+    }
+    _ => {
+      eprintln("moonawk: runtime error")
+      @env.exit(2)
+    }
+  }
+  write_stdout(interp.output())
+  let code = interp.exit_code()
+  if code != 0 {
+    @env.exit(code)
+  }
+}
+
+///|
+fn main {
+  let argv = @env.args()
+  let mut i = 1
+  let mut fs_opt : String? = None
+  let assigns : Array[String] = []
+  let prog_files : Array[String] = []
+  let mut prog_text : String? = None
+  let operands : Array[String] = []
+  let mut options_done = false
+  while i < argv.length() {
+    let a = argv[i]
+    if !options_done && a.length() > 1 && a.code_unit_at(0) == '-' && a != "-" {
+      if a == "--" {
+        options_done = true
+        i = i + 1
+      } else if a == "-h" || a == "--help" {
+        print_usage()
+        return
+      } else if a == "-V" || a == "--version" {
+        println("moonawk \{@lib.version()}")
+        return
+      } else if a == "-F" || a == "-v" || a == "-f" {
+        if i + 1 >= argv.length() {
+          usage_error("option '\{a}' requires an argument")
+        }
+        let arg = argv[i + 1]
+        if a == "-F" {
+          fs_opt = Some(arg)
+        } else if a == "-v" {
+          assigns.push(arg)
+        } else {
+          prog_files.push(arg)
+        }
+        i = i + 2
+      } else if a.has_prefix("-F") {
+        fs_opt = Some(a[2:].to_owned())
+        i = i + 1
+      } else if a.has_prefix("-v") {
+        assigns.push(a[2:].to_owned())
+        i = i + 1
+      } else if a.has_prefix("-f") {
+        prog_files.push(a[2:].to_owned())
+        i = i + 1
+      } else {
+        usage_error("unknown option '\{a}'")
+      }
+    } else if prog_text is None && prog_files.length() == 0 {
+      prog_text = Some(a)
+      i = i + 1
+    } else {
+      operands.push(a)
+      i = i + 1
+    }
+  }
+  let program = if prog_files.length() > 0 {
+    let sb = StringBuilder()
+    let mut k = 0
+    while k < prog_files.length() {
+      if k > 0 {
+        sb.write_char('\n')
+      }
+      sb.write_string(read_program_file(prog_files[k]))
+      k = k + 1
+    }
+    sb.to_string()
+  } else if prog_text is Some(t) {
+    t
+  } else {
+    print_usage()
+    @env.exit(2)
+    ""
+  }
+  run_awk(program, operands, fs_opt, assigns)
 }

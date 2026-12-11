@@ -121,6 +121,7 @@ pub(all) enum GetlineSource {
 pub struct Interp {
   // private fields
 }
+pub fn Interp::assign_global(Self, String, String) -> Unit raise AwkError
 pub fn Interp::convfmt(Self) -> String
 pub fn Interp::exit_code(Self) -> Int32
 pub fn Interp::new(Program, Array[String]) -> Self

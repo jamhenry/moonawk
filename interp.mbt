@@ -135,6 +135,15 @@ pub fn Interp::set_stdin(self : Interp, content : String) -> Unit {
 }
 
 ///|
+pub fn Interp::assign_global(
+  self : Interp,
+  name : String,
+  text : String,
+) -> Unit raise AwkError {
+  self.set_var(name, v_input(text))
+}
+
+///|
 pub fn Interp::output(self : Interp) -> String {
   self.out_buf.to_string()
 }
@@ -1147,7 +1156,7 @@ fn Interp::open_next_source(self : Interp) -> Bool raise AwkError {
           done = true
         }
       }
-    } else if !self.stdin_used {
+    } else if !self.stdin_used && argc <= 1 {
       self.stdin_used = true
       let content = self.read_stdin()
       self.main_stream = Some({ chars: content.to_array(), offset: 0, })
