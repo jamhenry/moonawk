@@ -420,7 +420,7 @@ fn Interp::get_field(self : Interp, n : Int32) -> Value raise AwkError {
     if n <= self.fields.length() {
       v_input(self.fields[n - 1])
     } else {
-      VUninit
+      VStr("")
     }
   }
 }
@@ -610,7 +610,10 @@ fn Interp::eval(self : Interp, e : Expr) -> Value raise AwkError {
     }
     EGetline(src, target) => self.exec_getline(src, target)
     EIn(key_expr, name) => {
-      let key = self.eval(key_expr).to_str(self.convfmt())
+      let key = match key_expr {
+        ETuple(items) => self.subscript_key(items)
+        _ => self.eval(key_expr).to_str(self.convfmt())
+      }
       let m = self.array_ref(name)
       VNum(if m.contains(key) { 1.0 } else { 0.0 })
     }

@@ -56,8 +56,8 @@ cc echo.c -o echo || {
 }
 
 # Regression subsets: skip cases that need pipes/system()/rand() or
-# depend on hash iteration order.
-tlist=$(ls t.* | grep -v -x -e t.in -e t.in1 -e t.pipe -e t.randk)
+# depend on hash iteration order (t.in2, t.intest2 print for-in order).
+tlist=$(ls t.* | grep -v -x -e t.in -e t.in1 -e t.pipe -e t.randk -e t.in2 -e t.intest2)
 plist=$(ls p.* | grep -v -x -e p.43 -e p.48 -e p.48b -e p.49 -e p.50)
 
 pass=0
@@ -69,7 +69,7 @@ compare() {
   oldawk=$ref_awk awk=$awk_bin sh "$@" >"$label.log" 2>&1
   if grep -Eqa 'BAD|failed' "$label.log"; then
     echo "FAIL $label"
-    grep -Ea 'BAD|failed' "$label.log" | head -5 | sed 's/^/  /'
+    grep -Ea -B 4 'BAD|failed' "$label.log" | head -24 | sed 's/^/  /'
     fail=$((fail + 1))
   else
     echo "PASS $label"
@@ -90,7 +90,7 @@ for t in T.*; do
   oldawk=$ref_awk awk=$awk_bin sh "$t" >"$t.log" 2>&1
   if grep -Eqa 'BAD|failed' "$t.log"; then
     echo "FAIL $t"
-    grep -E 'BAD|failed' "$t.log" | head -5 | sed 's/^/  /'
+    grep -Ea -B 4 'BAD|failed' "$t.log" | head -24 | sed 's/^/  /'
     fail=$((fail + 1))
   else
     echo "PASS $t"

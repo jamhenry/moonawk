@@ -388,8 +388,10 @@ fn Parser::parse_for(self : Parser) -> Stmt raise ParseError {
   }
   let init = if self.at(Semicolon) { None } else { Some(self.parse_expr()) }
   self.expect(Semicolon, "';'")
+  self.skip_newlines()
   let cond = if self.at(Semicolon) { None } else { Some(self.parse_expr()) }
   self.expect(Semicolon, "';'")
+  self.skip_newlines()
   let incr = if self.at(RParen) { None } else { Some(self.parse_expr()) }
   self.expect(RParen, "')'")
   self.skip_newlines()

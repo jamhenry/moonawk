@@ -47,8 +47,9 @@ locale; these are skipped for POSIX scope. Inside `T.arnold`, the `space`
 From the regression suites, individual cases are excluded for the same
 reasons: `t.in t.in1 t.pipe`, `p.48 p.49 p.50` (pipes or `system()`),
 `t.randk p.48b` (C `rand()` sequences are implementation-defined) and
-`p.43` (hash iteration order is unspecified). Everything else runs and is
-compared byte for byte against the reference awk.
+`p.43 t.in2 t.intest2` (their output of a `for (k in arr)` loop depends on
+hash iteration order, which the standard leaves unspecified). Everything
+else runs and is compared byte for byte against the reference awk.
 
 The harness needs a C compiler (`cc`) for `echo.c`, a helper that writes its
 arguments unchanged for the tests to consume.

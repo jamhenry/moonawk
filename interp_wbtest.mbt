@@ -366,3 +366,31 @@ test "field index out of range" {
     content="ERR: out of range field",
   )
 }
+
+///|
+test "tuple membership test" {
+  inspect(
+    run_awk(
+      "BEGIN { x[1,2]=3; print ((1,2) in x), ((1,3) in x); print x[1,2] }", "",
+    ),
+    content="1 0\n3\n",
+  )
+}
+
+///|
+test "newlines inside for header" {
+  inspect(
+    run_awk("BEGIN { for (i = 0;\n i < 3;\n i++)\n print i }", ""),
+    content="0\n1\n2\n",
+  )
+}
+
+///|
+test "missing fields compare as empty strings" {
+  inspect(
+    run_awk(
+      "{ print ($5 == 0), ($5 == \"\"), ($5 == \"0\"), ($5 < 1), ($5 + 0) }", "a:b\n",
+    ),
+    content="0 1 0 1 0\n",
+  )
+}
