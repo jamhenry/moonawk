@@ -72,4 +72,4 @@ jobs:
         run: |
           bin=$(find target/native/release -type f -name 'main.exe' -o -type f -name 'main' | head -1)
           echo "moonawk binary: $bin"
-          conformance/run.sh "$bin"
+          sh conformance/run.sh "$bin"
