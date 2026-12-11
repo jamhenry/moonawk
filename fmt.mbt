@@ -605,8 +605,9 @@ pub fn format_values(
       }
       'c' => {
         let body = match arg {
-          VNum(d) => numeric_char_text(d.to_int())
-          VStr(s) | VStrnum(s) => {
+          // Numeric-looking input ($1 etc.) is a number to %c, not a string.
+          VNum(_) | VStrnum(_) => numeric_char_text(arg.to_num().to_int())
+          VStr(s) => {
             let arr = s.to_array()
             if arr.length() > 0 {
               String::from_array(arr[0:1])
