@@ -156,7 +156,7 @@ fn Interp::call_builtin(
       }
       VNum(0.0)
     }
-    _ => raise AwkError("call to undefined function '\{name}'")
+    _ => raise AwkError("calling undefined function \{name}")
   }
 }
 
@@ -168,6 +168,9 @@ fn Interp::builtin_length(
   if args.length() == 0 {
     self.ensure_record()
     return VNum(self.record.to_array().length().to_double())
+  }
+  if args.length() > 1 {
+    raise AwkError("length: too many arguments")
   }
   match args[0] {
     EVar(name) =>

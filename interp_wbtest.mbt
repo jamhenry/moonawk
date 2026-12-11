@@ -304,3 +304,65 @@ test "assignment to string var then array" {
     content="ERR",
   )
 }
+
+///|
+fn run_awk_ops(
+  prog : String,
+  operands : Array[String],
+  input : String,
+) -> String {
+  let p = parse_program(prog) catch {
+    ParseError(msg) => return "PARSE: \{msg}"
+  }
+  let it = Interp::new(p, operands)
+  it.set_stdin(input)
+  it.run() catch {
+    AwkError(msg) => return "ERR: \{msg}"
+    _ => return "ERR: signal"
+  }
+  it.output()
+}
+
+///|
+test "command-line assignment escapes" {
+  inspect(
+    run_awk_ops("BEGIN { getline; print x }", ["x=\\101\\102"], "go\n"),
+    content="AB\n",
+  )
+  inspect(
+    run_awk_ops("BEGIN { getline; print x }", ["x=a\\tb"], "go\n"),
+    content="a\tb\n",
+  )
+  inspect(
+    run_awk_ops("BEGIN { getline; print x }", ["x=\\x41\\x42"], "go\n"),
+    content="AB\n",
+  )
+}
+
+///|
+test "hex string escapes" {
+  inspect(
+    run_awk("BEGIN { print \"H\\x49\\x4a\\x4BL\" }", ""),
+    content="HIJKL\n",
+  )
+}
+
+///|
+test "builtin argument errors" {
+  inspect(
+    run_awk("BEGIN { length(\"zzzz\", 1) }", ""),
+    content="ERR: length: too many arguments",
+  )
+  inspect(
+    run_awk("BEGIN { foo() }", ""),
+    content="ERR: calling undefined function foo",
+  )
+}
+
+///|
+test "field index out of range" {
+  inspect(
+    run_awk("{ print $40000000000000 }", "x\n"),
+    content="ERR: out of range field",
+  )
+}

@@ -9,5 +9,5 @@ fn read_stdin_raw() -> String raise AwkError {
     @fs.IOError(msg) => raise AwkError("can't read standard input: \{msg}")
     _ => raise AwkError("can't read standard input")
   }
-  @utf8.decode_lossy(bytes[:])
+  bytes_to_string(bytes)
 }

@@ -4,11 +4,6 @@ import {
   "moonbitlang/x/fs",
 }
 
-#cfg(target="native")
-import {
-  "moonbitlang/core/encoding/utf8",
-}
-
 options(
   targets: {
     "stdin_native.mbt": [ "native" ],

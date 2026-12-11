@@ -505,6 +505,9 @@ fn Interp::eval(self : Interp, e : Expr) -> Value raise AwkError {
       if idx < 0L {
         raise AwkError("negative field index")
       }
+      if idx > 10000000L {
+        raise AwkError("out of range field")
+      }
       self.get_field(idx.to_int())
     }
     EIndex(name, subs) => {
@@ -652,6 +655,9 @@ fn Interp::resolve_lvalue(self : Interp, e : Expr) -> LValue raise AwkError {
       let idx = v.to_num().to_int64()
       if idx < 0L {
         raise AwkError("negative field index")
+      }
+      if idx > 10000000L {
+        raise AwkError("out of range field")
       }
       LField(idx.to_int())
     }
@@ -1040,9 +1046,10 @@ fn Interp::getline_file(
 
 ///|
 fn read_disk_file(name : String) -> String raise AwkError {
-  @fs.read_file_to_string(name) catch {
+  let bytes = @fs.read_file_to_bytes(name) catch {
     @fs.IOError(msg) => raise AwkError("can't open file '\{name}': \{msg}")
   }
+  bytes_to_string(bytes)
 }
 
 ///|
@@ -1164,7 +1171,7 @@ fn Interp::open_next_source(self : Interp) -> Bool raise AwkError {
       }
       match parse_assignment(arg) {
         Some((name, value)) => {
-          self.set_var(name, v_input(value))
+          self.set_var(name, v_input(decode_cmdline_escapes(value)))
           continue
         }
         None => {
@@ -1203,6 +1210,82 @@ fn Interp::read_stdin(self : Interp) -> String raise AwkError {
   match self.stdin_override {
     Some(s) => s
     None => read_stdin_raw()
+  }
+}
+
+///|
+/// Decodes backslash escapes in command-line assignments, as POSIX awk
+/// does for both -v and `name=value` operands.
+fn decode_cmdline_escapes(s : String) -> String {
+  let cs = s.to_array()
+  let n = cs.length()
+  let sb = StringBuilder()
+  let mut i = 0
+  while i < n {
+    let c = cs[i]
+    if c != '\\' || i + 1 >= n {
+      sb.write_char(c)
+      i = i + 1
+      continue
+    }
+    let e = cs[i + 1]
+    if e >= '0' && e <= '7' {
+      let mut value = 0
+      let mut digits = 0
+      while digits < 3 && i + 1 + digits < n {
+        let d = cs[i + 1 + digits]
+        if d < '0' || d > '7' {
+          break
+        }
+        value = value * 8 + (d.to_int() - 48)
+        digits = digits + 1
+      }
+      sb.write_char(value.unsafe_to_char())
+      i = i + 1 + digits
+    } else if e == 'x' && i + 2 < n && hex_digit_value(cs[i + 2]) >= 0 {
+      let mut value = 0
+      let mut digits = 0
+      while digits < 2 && i + 2 + digits < n {
+        let d = hex_digit_value(cs[i + 2 + digits])
+        if d < 0 {
+          break
+        }
+        value = value * 16 + d
+        digits = digits + 1
+      }
+      sb.write_char(value.unsafe_to_char())
+      i = i + 2 + digits
+    } else {
+      let decoded = match e {
+        'n' => '\n'
+        't' => '\t'
+        'r' => '\r'
+        'a' => '\u{07}'
+        'b' => '\u{08}'
+        'f' => '\u{0C}'
+        'v' => '\u{0B}'
+        '\\' => '\\'
+        '"' => '"'
+        '/' => '/'
+        _ => e
+      }
+      sb.write_char(decoded)
+      i = i + 2
+    }
+  }
+  sb.to_string()
+}
+
+///|
+fn hex_digit_value(c : Char) -> Int32 {
+  if c >= '0' && c <= '9' {
+    c.to_int() - 48
+  } else if c >= 'a' && c <= 'f' {
+    c.to_int() - 87
+  } else if c >= 'A' && c <= 'F' {
+    c.to_int() - 55
+  } else {
+    -1
   }
 }
 
@@ -1289,13 +1372,13 @@ fn Interp::flush_redirect(self : Interp, name : String) -> Unit raise AwkError {
       try {
         if buf.append {
           let existing = if @fs.path_exists(name) {
-            @fs.read_file_to_string(name)
+            bytes_to_string(@fs.read_file_to_bytes(name))
           } else {
             ""
           }
-          @fs.write_string_to_file(name, existing + text)
+          @fs.write_bytes_to_file(name, string_to_bytes(existing + text))
         } else {
-          @fs.write_string_to_file(name, text)
+          @fs.write_bytes_to_file(name, string_to_bytes(text))
         }
       } catch {
         @fs.IOError(msg) => raise AwkError("can't write file '\{name}': \{msg}")

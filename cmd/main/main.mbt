@@ -105,13 +105,13 @@ fn split_var_assignment(text : String) -> (String, String) {
     if cs[i] == '=' {
       let name = String::from_array(cs[0:i])
       if !is_ident(name) {
-        usage_error("invalid variable assignment '\{text}'")
+        usage_error("invalid -v option argument: \{text}")
       }
       return (name, String::from_array(cs[i + 1:cs.length()]))
     }
     i = i + 1
   }
-  usage_error("invalid variable assignment '\{text}'")
+  usage_error("invalid -v option argument: \{text}")
   ("", "")
 }
 
@@ -120,12 +120,13 @@ fn read_program_file(path : String) -> String {
   if path == "-" {
     return read_program_stdin()
   }
-  @fs.read_file_to_string(path) catch {
+  let bytes = @fs.read_file_to_bytes(path) catch {
     @fs.IOError(msg) => {
       eprintln("moonawk: can't open program file '\{path}': \{msg}")
       @env.exit(2)
     }
   }
+  @lib.bytes_to_string(bytes)
 }
 
 ///|
@@ -133,7 +134,7 @@ fn write_stdout(text : String) -> Unit {
   if text.length() == 0 {
     return
   }
-  @fs.write_string_to_file("/dev/stdout", text) catch {
+  @fs.write_bytes_to_file("/dev/stdout", @lib.string_to_bytes(text)) catch {
     @fs.IOError(_) => {
       let n = text.length()
       if n > 0 && text.code_unit_at(n - 1) == '\n' {

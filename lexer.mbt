@@ -34,6 +34,19 @@ fn is_ident_char(c : Char) -> Bool {
 }
 
 ///|
+fn hex_value(c : Char) -> Int32 {
+  if c >= '0' && c <= '9' {
+    c.to_int() - 48
+  } else if c >= 'a' && c <= 'f' {
+    c.to_int() - 87
+  } else if c >= 'A' && c <= 'F' {
+    c.to_int() - 55
+  } else {
+    -1
+  }
+}
+
+///|
 fn keyword_kind(text : String) -> TokenKind? {
   match text {
     "BEGIN" => Some(KwBegin)
@@ -509,6 +522,23 @@ fn Lexer::scan_string(
           }
           buf.write_char(code.unsafe_to_char())
         }
+        'x' =>
+          if !self.at_end() && hex_value(self.chars[self.pos]) >= 0 {
+            let mut code = 0
+            let mut k = 0
+            while k < 2 && !self.at_end() {
+              let d = hex_value(self.chars[self.pos])
+              if d < 0 {
+                break
+              }
+              code = code * 16 + d
+              self.pos = self.pos + 1
+              k = k + 1
+            }
+            buf.write_char(code.unsafe_to_char())
+          } else {
+            buf.write_char('x')
+          }
         '\n' => {
           self.line = self.line + 1
           self.line_start = self.pos

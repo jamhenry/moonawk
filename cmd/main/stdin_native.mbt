@@ -21,5 +21,5 @@ fn read_program_stdin() -> String {
     }
   }
   file.close()
-  @utf8.decode_lossy(data[:])
+  @lib.bytes_to_string(data)
 }
