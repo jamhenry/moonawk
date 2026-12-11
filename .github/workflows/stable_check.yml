@@ -70,6 +70,6 @@ jobs:
 
       - name: Run differential conformance suite
         run: |
-          bin=$(find _build/native/release -type f \( -name 'main.exe' -o -name 'main' \) | head -1)
+          bin=$(find "$PWD/_build/native/release" -type f \( -name 'main.exe' -o -name 'main' \) | head -1)
           echo "moonawk binary: $bin"
           sh conformance/run.sh "$bin"

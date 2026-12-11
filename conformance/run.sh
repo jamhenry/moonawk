@@ -24,6 +24,11 @@ if [ -z "$awk_bin" ]; then
   echo "usage: $0 path/to/moonawk" >&2
   exit 2
 fi
+
+case $awk_bin in
+  /*) ;;
+  *) awk_bin=$(cd "$(dirname "$awk_bin")" && pwd)/$(basename "$awk_bin") ;;
+esac
 if ! command -v "$awk_bin" >/dev/null 2>&1 && [ ! -x "$awk_bin" ]; then
   echo "moonawk binary not found: $awk_bin" >&2
   exit 2
