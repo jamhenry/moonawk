@@ -6,11 +6,84 @@ import {
 }
 
 // Values
+pub fn parse_program(String) -> Program raise ParseError
+
 pub fn version() -> String
 
+pub fn write_expr(Expr, StringBuilder) -> Unit
+
+pub fn write_stmt(Stmt, StringBuilder) -> Unit
+
 // Errors
+pub(all) suberror ParseError {
+  ParseError(String)
+}
 
 // Types and methods
+pub(all) enum AssocOp {
+  ASet
+  AAdd
+  ASub
+  AMul
+  ADiv
+  AMod
+  APow
+}
+
+pub(all) enum BinOp {
+  OpAdd
+  OpSub
+  OpMul
+  OpDiv
+  OpMod
+  OpPow
+  OpConcat
+  OpLt
+  OpLe
+  OpGt
+  OpGe
+  OpEq
+  OpNe
+  OpMatch
+  OpNotMatch
+}
+
+pub(all) enum Expr {
+  ENum(Double)
+  EStr(String)
+  ERegex(String)
+  EVar(String)
+  EField(Expr)
+  EIndex(String, Array[Expr])
+  ECall(String, Array[Expr])
+  EUnary(UnOp, Expr)
+  EBinary(BinOp, Expr, Expr)
+  EAnd(Expr, Expr)
+  EOr(Expr, Expr)
+  ETernary(Expr, Expr, Expr)
+  EAssign(AssocOp, Expr, Expr)
+  EPreIncr(Expr)
+  EPreDecr(Expr)
+  EPostIncr(Expr)
+  EPostDecr(Expr)
+  EGetline(GetlineSource, Expr?)
+  EIn(Expr, String)
+  ETuple(Array[Expr])
+}
+pub fn Expr::sexpr(Self) -> String
+
+pub(all) struct FuncDef {
+  name : String
+  params : Array[String]
+  body : Array[Stmt]
+}
+
+pub(all) enum GetlineSource {
+  GMain
+  GFile(Expr)
+  GPipe(Expr)
+}
+
 pub struct Lexer {
   chars : Array[Char]
   mut pos : Int32
@@ -20,6 +93,61 @@ pub struct Lexer {
 }
 pub fn Lexer::new(String) -> Self
 pub fn Lexer::scan(Self) -> Token
+
+pub struct Parser {
+  lexer : Lexer
+  mut cur : Token
+  ahead : Array[Token]
+  mut no_gt : Bool
+}
+pub fn Parser::new(String) -> Self
+pub fn Parser::parse_program(Self) -> Program raise ParseError
+
+pub(all) struct Program {
+  begin : Array[Array[Stmt]]
+  end_blocks : Array[Array[Stmt]]
+  rules : Array[Rule]
+  funcs : Map[String, FuncDef]
+}
+pub fn Program::sexpr(Self) -> String
+
+pub(all) enum Redirect {
+  RFile(Expr)
+  RAppend(Expr)
+  RPipe(Expr)
+}
+
+pub(all) struct Rule {
+  pattern : RulePattern
+  action : Array[Stmt]?
+}
+
+pub(all) enum RulePattern {
+  PAlways
+  PExpr(Expr)
+  PRange(Expr, Expr)
+}
+
+pub(all) enum Stmt {
+  SExpr(Expr)
+  SPrint(Array[Expr], Redirect?)
+  SPrintf(Array[Expr], Redirect?)
+  SIf(Expr, Stmt, Stmt?)
+  SWhile(Expr, Stmt)
+  SDoWhile(Stmt, Expr)
+  SFor(Expr?, Expr?, Expr?, Stmt)
+  SForIn(String, String, Stmt)
+  SBlock(Array[Stmt])
+  SNext
+  SNextFile
+  SExit(Expr?)
+  SReturn(Expr?)
+  SBreak
+  SContinue
+  SDelete(String, Array[Expr]?)
+  SEmpty
+}
+pub fn Stmt::sexpr(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub struct Token {
@@ -49,6 +177,7 @@ pub(all) enum TokenKind {
   KwBreak
   KwContinue
   KwNext
+  KwNextFile
   KwExit
   KwReturn
   KwDelete
@@ -96,6 +225,12 @@ pub(all) enum TokenKind {
   Pipe
   Append
   Invalid(String)
+}
+
+pub(all) enum UnOp {
+  UNeg
+  UPos
+  UNot
 }
 
 // Type aliases

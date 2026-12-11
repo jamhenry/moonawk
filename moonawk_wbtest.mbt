@@ -18,6 +18,7 @@ fn kind_tag(kind : TokenKind) -> String {
     KwBreak => "break"
     KwContinue => "continue"
     KwNext => "next"
+    KwNextFile => "nextfile"
     KwExit => "exit"
     KwReturn => "return"
     KwDelete => "delete"

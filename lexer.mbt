@@ -47,6 +47,7 @@ fn keyword_kind(text : String) -> TokenKind? {
     "break" => Some(KwBreak)
     "continue" => Some(KwContinue)
     "next" => Some(KwNext)
+    "nextfile" => Some(KwNextFile)
     "exit" => Some(KwExit)
     "return" => Some(KwReturn)
     "delete" => Some(KwDelete)

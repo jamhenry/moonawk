@@ -25,6 +25,7 @@ pub(all) enum TokenKind {
   KwBreak
   KwContinue
   KwNext
+  KwNextFile
   KwExit
   KwReturn
   KwDelete
