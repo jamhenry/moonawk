@@ -366,6 +366,77 @@ fn format_hex_float(
 }
 
 ///|
+/// UTF-8 encoding of a code point, one byte per character: the interpreter
+/// keeps strings byte-transparent, so a character here is an output byte.
+fn utf8_bytes_string(code : Int32) -> String {
+  let sb = StringBuilder()
+  if code <= 0x7F {
+    sb.write_char(code.unsafe_to_char())
+  } else if code <= 0x7FF {
+    sb.write_char((0xC0 | (code >> 6)).unsafe_to_char())
+    sb.write_char((0x80 | (code & 0x3F)).unsafe_to_char())
+  } else if code <= 0xFFFF {
+    sb.write_char((0xE0 | (code >> 12)).unsafe_to_char())
+    sb.write_char((0x80 | ((code >> 6) & 0x3F)).unsafe_to_char())
+    sb.write_char((0x80 | (code & 0x3F)).unsafe_to_char())
+  } else {
+    sb.write_char((0xF0 | (code >> 18)).unsafe_to_char())
+    sb.write_char((0x80 | ((code >> 12) & 0x3F)).unsafe_to_char())
+    sb.write_char((0x80 | ((code >> 6) & 0x3F)).unsafe_to_char())
+    sb.write_char((0x80 | (code & 0x3F)).unsafe_to_char())
+  }
+  sb.to_string()
+}
+
+///|
+/// onetrueawk in a UTF-8 locale prints a numeric %c argument below 128 as
+/// one byte and otherwise as the encoding of that code point (U+FFFD when
+/// the value is not a code point).
+fn numeric_char_text(v : Int32) -> String {
+  if v < 0 {
+    (v & 255).unsafe_to_char().to_string()
+  } else if v < 0x80 {
+    v.unsafe_to_char().to_string()
+  } else if v <= 0x10FFFF {
+    utf8_bytes_string(v)
+  } else {
+    "\u{EF}\u{BF}\u{BD}"
+  }
+}
+
+///|
+/// True when the format uses a positional specifier such as %2$s anywhere
+/// between `%` and the conversion letter.
+pub fn format_has_positional_spec(fmt : String) -> Bool {
+  let cs = fmt.to_array()
+  let n = cs.length()
+  let mut i = 0
+  while i < n {
+    if cs[i] != '%' {
+      i = i + 1
+      continue
+    }
+    i = i + 1
+    if i < n && cs[i] == '%' {
+      i = i + 1
+      continue
+    }
+    while i < n {
+      let c = cs[i]
+      if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+        break
+      }
+      if c == '$' {
+        return true
+      }
+      i = i + 1
+    }
+    i = i + 1
+  }
+  false
+}
+
+///|
 /// Formats `args` with a printf format string, AWK style.
 pub fn format_values(
   fmt : String,
@@ -534,7 +605,7 @@ pub fn format_values(
       }
       'c' => {
         let body = match arg {
-          VNum(d) => (d.to_int() & 255).unsafe_to_char().to_string()
+          VNum(d) => numeric_char_text(d.to_int())
           VStr(s) | VStrnum(s) => {
             let arr = s.to_array()
             if arr.length() > 0 {

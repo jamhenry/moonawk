@@ -50,6 +50,11 @@ trap 'rm -rf "$work"' EXIT INT TERM
 cp -R "$here/testdir/." "$work/" || exit 2
 cd "$work" || exit 2
 
+# Pin the reference locale: onetrueawk switches %c to code-point (UTF-8)
+# output when MB_CUR_MAX > 1, and MoonAWK targets that behavior.
+LC_ALL=C.UTF-8
+export LC_ALL
+
 cc echo.c -o echo || {
   echo "failed to compile echo.c" >&2
   exit 2

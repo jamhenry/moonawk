@@ -119,6 +119,9 @@ fn Interp::call_builtin(
     "match" => self.builtin_match(args)
     "sprintf" => {
       let fmt = self.arg_str(args, 0)
+      if format_has_positional_spec(fmt) {
+        raise AwkError("'$' not permitted in awk formats")
+      }
       let vals : Array[Value] = []
       let mut i = 1
       while i < args.length() {

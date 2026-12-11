@@ -36,9 +36,12 @@ conformance/run.sh /path/to/moonawk
 `REF_AWK` selects the reference binary (default `original-awk`, i.e. The One
 True Awk).
 
-MoonAWK does not implement pipes (`cmd | getline`, `print | cmd`) or
-`system()` yet, so the default `SKIP` list leaves out the suites that depend
-on them: `T.system T.close T.redir T.getline T.expr T.re T.lilly T.sub T.utf
+MoonAWK implements input command pipes (`cmd | getline`) on native targets
+by running the command eagerly and buffering its output; `close(cmd)` then
+reports the command's exit status. Output pipes (`print | cmd`) and
+`system()` are not implemented yet, and the wasm/js targets cannot spawn
+commands, so the default `SKIP` list leaves out the suites that depend on
+them: `T.system T.close T.redir T.getline T.expr T.re T.lilly T.sub T.utf
 T.utfre`. `T.csv` tests the non-POSIX CSV mode, `T.errmsg` asserts exact
 error wording, `T.gawk` tests gawk extensions, and `T.latin1` needs an 8-bit
 locale; these are skipped for POSIX scope. Inside `T.arnold`, the `space`

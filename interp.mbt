@@ -58,6 +58,8 @@ pub struct Interp {
   priv out_buf : StringBuilder
   priv redirs : Map[String, RedirectBuf]
   priv file_streams : Map[String, InputStream]
+  priv pipe_streams : Map[String, InputStream]
+  priv pipe_status : Map[String, Int32]
   priv regex_cache : Map[String, Regex]
   priv mut arg_index : Int32
   priv mut stdin_override : String?
@@ -125,6 +127,8 @@ pub fn Interp::new(
     out_buf: StringBuilder(),
     redirs: Map([]),
     file_streams: Map([]),
+    pipe_streams: Map([]),
+    pipe_status: Map([]),
     regex_cache: Map([]),
     arg_index: 1,
     stdin_override: None,
@@ -774,6 +778,9 @@ fn Interp::exec_stmt(self : Interp, s : Stmt) -> Unit raise AwkError {
         raise AwkError("printf: no format string")
       }
       let fmt = self.eval(args[0]).to_str(self.convfmt())
+      if format_has_positional_spec(fmt) {
+        raise AwkError("'$' not permitted in awk formats")
+      }
       let vals : Array[Value] = []
       let mut i = 1
       while i < args.length() {
@@ -1019,7 +1026,22 @@ fn Interp::exec_getline(
       }
       r
     }
-    GPipe(_) => raise AwkError("pipes are not supported yet")
+    GPipe(expr) => {
+      let cmd = self.eval(expr).to_str(self.convfmt())
+      if !self.pipe_streams.contains(cmd) {
+        let (data, status) = read_command_bytes(cmd)
+        self.pipe_status.set(cmd, status)
+        let stream : InputStream = {
+          chars: bytes_to_string(data).to_array(),
+          offset: 0,
+        }
+        self.pipe_streams.set(cmd, stream)
+      }
+      match self.pipe_streams.get(cmd) {
+        Some(stream) => self.next_record(stream)
+        None => None
+      }
+    }
   }
   match rec {
     None => VNum(0.0)
@@ -1450,6 +1472,15 @@ fn Interp::close_target(self : Interp, name : String) -> Int32 raise AwkError {
   if self.file_streams.contains(name) {
     self.file_streams.remove(name) |> ignore
     known = true
+  }
+  if self.pipe_streams.contains(name) {
+    self.pipe_streams.remove(name) |> ignore
+    let status = match self.pipe_status.get(name) {
+      Some(s) => s
+      None => 0
+    }
+    self.pipe_status.remove(name) |> ignore
+    return status
   }
   if known {
     0

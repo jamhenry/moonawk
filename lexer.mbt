@@ -500,7 +500,14 @@ fn Lexer::scan_string(
     let c = self.chars[self.pos]
     self.pos = self.pos + 1
     if c == '"' {
-      return self.emit(Str(buf.to_string()), start, line, line_start)
+      // onetrueawk strings are C strings, so a NUL escape truncates the
+      // literal: "hello\x000A" is just "hello".
+      return self.emit(
+        Str(truncate_at_nul(buf.to_string())),
+        start,
+        line,
+        line_start,
+      )
     }
     if c == '\n' {
       self.line = self.line + 1
@@ -556,6 +563,20 @@ fn Lexer::scan_string(
           } else {
             buf.write_char('x')
           }
+        'u' => {
+          let mut code = 0
+          let mut k = 0
+          while k < 8 && !self.at_end() {
+            let d = hex_value(self.chars[self.pos])
+            if d < 0 {
+              break
+            }
+            code = code * 16 + d
+            self.pos = self.pos + 1
+            k = k + 1
+          }
+          buf.write_string(utf8_bytes_string(code))
+        }
         '\n' => {
           self.line = self.line + 1
           self.line_start = self.pos
@@ -567,6 +588,20 @@ fn Lexer::scan_string(
     }
   }
   self.emit(Invalid("non-terminated string"), start, line, line_start)
+}
+
+///|
+fn truncate_at_nul(s : String) -> String {
+  let cs = s.to_array()
+  let mut i = 0
+  while i < cs.length() && cs[i] != '\u{0}' {
+    i = i + 1
+  }
+  if i == cs.length() {
+    s
+  } else {
+    String::from_array(cs[0:i])
+  }
 }
 
 ///|

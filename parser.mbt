@@ -967,7 +967,24 @@ fn Parser::parse_field_operand(self : Parser) -> Expr raise ParseError {
     Ident(name) => {
       self.advance()
       match self.cur.kind {
-        LBracket => EIndex(name, self.parse_subscripts())
+        // onetrueawk's lexer turns `$name` (no subscripts) into an atomic
+        // IVAR so a following ++ applies to the field, but `$name[...]`
+        // becomes `$(name[...])` and the yacc conflict shifts ++ into the
+        // subscripted term: `$f[1]++` is `$(f[1]++)`.
+        LBracket => {
+          let elem = EIndex(name, self.parse_subscripts())
+          match self.cur.kind {
+            Incr => {
+              self.advance()
+              EPostIncr(elem)
+            }
+            Decr => {
+              self.advance()
+              EPostDecr(elem)
+            }
+            _ => elem
+          }
+        }
         _ => EVar(name)
       }
     }

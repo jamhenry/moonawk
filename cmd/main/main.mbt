@@ -131,18 +131,9 @@ fn read_program_file(path : String) -> String {
 
 ///|
 fn write_stdout(text : String) -> Unit {
-  if text.length() == 0 {
-    return
-  }
-  @fs.write_bytes_to_file("/dev/stdout", @lib.string_to_bytes(text)) catch {
-    @fs.IOError(_) => {
-      let n = text.length()
-      if n > 0 && text.code_unit_at(n - 1) == '\n' {
-        println(text[:n - 1].to_owned())
-      } else {
-        println(text)
-      }
-    }
+  if !@lib.write_stdout_text(text) {
+    eprintln("moonawk: write error on stdout")
+    @env.exit(2)
   }
 }
 

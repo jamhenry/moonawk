@@ -10,6 +10,8 @@ pub fn bytes_to_string(Bytes) -> String
 
 pub fn format_double(Double, String) -> String
 
+pub fn format_has_positional_spec(String) -> Bool
+
 pub fn format_number(Double, String) -> String
 
 pub fn format_values(String, Array[Value], String) -> String
@@ -21,6 +23,8 @@ pub fn looks_numeric(String) -> Bool
 pub fn parse_num_prefix(String) -> Double
 
 pub fn parse_program(String) -> Program raise ParseError
+
+pub fn read_command_bytes(String) -> (Bytes, Int32) raise AwkError
 
 pub fn strcmp_lex(String, String) -> Int32
 
@@ -35,6 +39,8 @@ pub fn v_str(String) -> Value
 pub fn version() -> String
 
 pub fn write_expr(Expr, StringBuilder) -> Unit
+
+pub fn write_stdout_text(String) -> Bool
 
 pub fn write_stmt(Stmt, StringBuilder) -> Unit
 
