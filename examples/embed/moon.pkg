@@ -1,0 +1,5 @@
+import {
+  "jamhenry/moonawk" @lib,
+}
+
+pkgtype(kind: "executable")
