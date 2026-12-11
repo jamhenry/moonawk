@@ -44,3 +44,32 @@ jobs:
       - name: moon test --release
         run: |
           moon test --target all --release
+
+  conformance:
+    name: conformance (ubuntu)
+    runs-on: ubuntu-latest
+    continue-on-error: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MoonBit toolchain
+        uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+
+      - name: Install reference awk
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y original-awk
+
+      - name: moon update
+        run: |
+          moon update
+
+      - name: Build native CLI
+        run: |
+          moon build cmd/main --target native --release
+
+      - name: Run differential conformance suite
+        run: |
+          bin=$(find target/native/release -type f -name 'main.exe' -o -type f -name 'main' | head -1)
+          echo "moonawk binary: $bin"
+          conformance/run.sh "$bin"
