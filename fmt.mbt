@@ -607,15 +607,17 @@ pub fn format_values(
         let body = match arg {
           // Numeric-looking input ($1 etc.) is a number to %c, not a string.
           VNum(_) | VStrnum(_) => numeric_char_text(arg.to_num().to_int())
+          // A string %c goes through snprintf in awk, so an empty string
+          // (or a leading NUL) contributes nothing at all.
           VStr(s) => {
             let arr = s.to_array()
-            if arr.length() > 0 {
+            if arr.length() > 0 && arr[0] != '\u{0}' {
               String::from_array(arr[0:1])
             } else {
-              "\u{0}"
+              ""
             }
           }
-          VUninit => "\u{0}"
+          VUninit => ""
         }
         out.write_string(pad_string("", body, width, left, false))
       }
