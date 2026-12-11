@@ -91,8 +91,22 @@ report() {
 
 compare() {
   label=$1
-  shift
-  oldawk=$ref_awk awk=$awk_bin sh "$@" >"$label.log" 2>&1
+  script=$2
+  shift 2
+  oldawk=$ref_awk awk=$awk_bin sh "$script" "$@" >"$label.log" 2>&1
+  # Failing cases already show a text diff; for binary output rerun the case
+  # alone and append a byte-level dump so the mismatch is diagnosable.
+  for case in $(sed -n 's/^\([tp]\.[^:	]*\):	BAD.*/\1/p' "$label.log"); do
+    oldawk=$ref_awk awk=$awk_bin sh "$script" "$case" >/dev/null 2>&1
+    {
+      echo "  --- $case: cmp -l (oldawk vs moonawk), first 6 differing bytes"
+      cmp -l foo1 foo2 | head -6
+      echo "  --- $case: od -c foo1 (oldawk)"
+      od -A d -c foo1 | head -10
+      echo "  --- $case: od -c foo2 (moonawk)"
+      od -A d -c foo2 | head -10
+    } >>"$label.log"
+  done
   report "$label"
 }
 
