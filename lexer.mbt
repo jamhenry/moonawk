@@ -1,0 +1,587 @@
+///|
+/// Hand-written lexer for POSIX AWK.
+///
+/// AWK makes `/` context sensitive: it starts a regex literal in operand
+/// position and is division otherwise. The scanner tracks the previous
+/// token category (`regex_ok`) and decides accordingly, which keeps the
+/// parser free of lexer state machines.
+pub struct Lexer {
+  chars : Array[Char]
+  mut pos : Int32
+  mut line : Int32
+  mut line_start : Int32
+  mut regex_ok : Bool
+}
+
+///|
+pub fn Lexer::new(source : String) -> Lexer {
+  { chars: source.to_array(), pos: 0, line: 1, line_start: 0, regex_ok: true, }
+}
+
+///|
+fn is_digit(c : Char) -> Bool {
+  c >= '0' && c <= '9'
+}
+
+///|
+fn is_ident_start(c : Char) -> Bool {
+  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+}
+
+///|
+fn is_ident_char(c : Char) -> Bool {
+  is_ident_start(c) || is_digit(c)
+}
+
+///|
+fn keyword_kind(text : String) -> TokenKind? {
+  match text {
+    "BEGIN" => Some(KwBegin)
+    "END" => Some(KwEnd)
+    "function" => Some(KwFunction)
+    "if" => Some(KwIf)
+    "else" => Some(KwElse)
+    "while" => Some(KwWhile)
+    "for" => Some(KwFor)
+    "do" => Some(KwDo)
+    "break" => Some(KwBreak)
+    "continue" => Some(KwContinue)
+    "next" => Some(KwNext)
+    "exit" => Some(KwExit)
+    "return" => Some(KwReturn)
+    "delete" => Some(KwDelete)
+    "in" => Some(KwIn)
+    "getline" => Some(KwGetline)
+    "print" => Some(KwPrint)
+    "printf" => Some(KwPrintf)
+    _ => None
+  }
+}
+
+///|
+/// Decides whether a regex literal may start after a token of this kind,
+/// i.e. whether the next token sits in operand position.
+fn kind_allows_regex(kind : TokenKind) -> Bool {
+  match kind {
+    Ident(_)
+    | Number(_)
+    | Str(_)
+    | Regex(_)
+    | RParen
+    | RBracket
+    | Incr
+    | Decr
+    | Dollar => false
+    _ => true
+  }
+}
+
+///|
+fn Lexer::at_end(self : Lexer) -> Bool {
+  self.pos >= self.chars.length()
+}
+
+///|
+fn Lexer::peek(self : Lexer, offset : Int32) -> Char? {
+  let i = self.pos + offset
+  if i < self.chars.length() {
+    Some(self.chars[i])
+  } else {
+    None
+  }
+}
+
+///|
+fn Lexer::emit(
+  self : Lexer,
+  kind : TokenKind,
+  start : Int32,
+  line : Int32,
+  line_start : Int32,
+) -> Token {
+  self.regex_ok = kind_allows_regex(kind)
+  { kind, line, col: start - line_start + 1, start, end: self.pos, }
+}
+
+///|
+/// Reads the next token. The scanner skips blanks, comments and line
+/// continuations; newlines are reported as `Newline` tokens.
+pub fn Lexer::scan(self : Lexer) -> Token {
+  while !self.at_end() {
+    let c = self.chars[self.pos]
+    if c == ' ' || c == '\t' || c == '\r' {
+      self.pos = self.pos + 1
+      continue
+    }
+    if c == '#' {
+      while !self.at_end() && self.chars[self.pos] != '\n' {
+        self.pos = self.pos + 1
+      }
+      continue
+    }
+    if c == '\\' {
+      let mut skip = 1
+      if self.peek(1) == Some('\r') {
+        skip = 2
+      }
+      if self.peek(skip) == Some('\n') {
+        self.pos = self.pos + skip + 1
+        self.line = self.line + 1
+        self.line_start = self.pos
+        continue
+      }
+      break
+    }
+    if c == '\n' {
+      let start = self.pos
+      let tok_line = self.line
+      let tok_col = start - self.line_start + 1
+      self.pos = self.pos + 1
+      self.line = self.line + 1
+      self.line_start = self.pos
+      self.regex_ok = true
+      return {
+        kind: Newline,
+        line: tok_line,
+        col: tok_col,
+        start,
+        end: self.pos,
+      }
+    }
+    break
+  }
+  let start = self.pos
+  let line = self.line
+  let line_start = self.line_start
+  if self.at_end() {
+    return self.emit(Eof, start, line, line_start)
+  }
+  let c = self.chars[self.pos]
+  match c {
+    ',' => {
+      self.pos = self.pos + 1
+      self.emit(Comma, start, line, line_start)
+    }
+    ';' => {
+      self.pos = self.pos + 1
+      self.emit(Semicolon, start, line, line_start)
+    }
+    '{' => {
+      self.pos = self.pos + 1
+      self.emit(LBrace, start, line, line_start)
+    }
+    '}' => {
+      self.pos = self.pos + 1
+      self.emit(RBrace, start, line, line_start)
+    }
+    '(' => {
+      self.pos = self.pos + 1
+      self.emit(LParen, start, line, line_start)
+    }
+    ')' => {
+      self.pos = self.pos + 1
+      self.emit(RParen, start, line, line_start)
+    }
+    '[' => {
+      self.pos = self.pos + 1
+      self.emit(LBracket, start, line, line_start)
+    }
+    ']' => {
+      self.pos = self.pos + 1
+      self.emit(RBracket, start, line, line_start)
+    }
+    '?' => {
+      self.pos = self.pos + 1
+      self.emit(Question, start, line, line_start)
+    }
+    ':' => {
+      self.pos = self.pos + 1
+      self.emit(Colon, start, line, line_start)
+    }
+    '$' => {
+      self.pos = self.pos + 1
+      self.emit(Dollar, start, line, line_start)
+    }
+    '+' => {
+      self.pos = self.pos + 1
+      if self.peek(0) == Some('+') {
+        self.pos = self.pos + 1
+        self.emit(Incr, start, line, line_start)
+      } else if self.peek(0) == Some('=') {
+        self.pos = self.pos + 1
+        self.emit(AddAssign, start, line, line_start)
+      } else {
+        self.emit(Plus, start, line, line_start)
+      }
+    }
+    '-' => {
+      self.pos = self.pos + 1
+      if self.peek(0) == Some('-') {
+        self.pos = self.pos + 1
+        self.emit(Decr, start, line, line_start)
+      } else if self.peek(0) == Some('=') {
+        self.pos = self.pos + 1
+        self.emit(SubAssign, start, line, line_start)
+      } else {
+        self.emit(Minus, start, line, line_start)
+      }
+    }
+    '*' => {
+      self.pos = self.pos + 1
+      if self.peek(0) == Some('=') {
+        self.pos = self.pos + 1
+        self.emit(MulAssign, start, line, line_start)
+      } else {
+        self.emit(Star, start, line, line_start)
+      }
+    }
+    '%' => {
+      self.pos = self.pos + 1
+      if self.peek(0) == Some('=') {
+        self.pos = self.pos + 1
+        self.emit(ModAssign, start, line, line_start)
+      } else {
+        self.emit(Percent, start, line, line_start)
+      }
+    }
+    '^' => {
+      self.pos = self.pos + 1
+      if self.peek(0) == Some('=') {
+        self.pos = self.pos + 1
+        self.emit(PowAssign, start, line, line_start)
+      } else {
+        self.emit(Caret, start, line, line_start)
+      }
+    }
+    '=' => {
+      self.pos = self.pos + 1
+      if self.peek(0) == Some('=') {
+        self.pos = self.pos + 1
+        self.emit(EqOp, start, line, line_start)
+      } else {
+        self.emit(Assign, start, line, line_start)
+      }
+    }
+    '!' => {
+      self.pos = self.pos + 1
+      if self.peek(0) == Some('=') {
+        self.pos = self.pos + 1
+        self.emit(NeOp, start, line, line_start)
+      } else if self.peek(0) == Some('~') {
+        self.pos = self.pos + 1
+        self.emit(NotMatch, start, line, line_start)
+      } else {
+        self.emit(Not, start, line, line_start)
+      }
+    }
+    '<' => {
+      self.pos = self.pos + 1
+      if self.peek(0) == Some('=') {
+        self.pos = self.pos + 1
+        self.emit(LeOp, start, line, line_start)
+      } else {
+        self.emit(LtOp, start, line, line_start)
+      }
+    }
+    '>' => {
+      self.pos = self.pos + 1
+      if self.peek(0) == Some('=') {
+        self.pos = self.pos + 1
+        self.emit(GeOp, start, line, line_start)
+      } else if self.peek(0) == Some('>') {
+        self.pos = self.pos + 1
+        self.emit(Append, start, line, line_start)
+      } else {
+        self.emit(GtOp, start, line, line_start)
+      }
+    }
+    '&' => {
+      self.pos = self.pos + 1
+      if self.peek(0) == Some('&') {
+        self.pos = self.pos + 1
+        self.emit(AndAnd, start, line, line_start)
+      } else {
+        self.emit(Invalid("unexpected '&'"), start, line, line_start)
+      }
+    }
+    '|' => {
+      self.pos = self.pos + 1
+      if self.peek(0) == Some('|') {
+        self.pos = self.pos + 1
+        self.emit(OrOr, start, line, line_start)
+      } else {
+        self.emit(Pipe, start, line, line_start)
+      }
+    }
+    '~' => {
+      self.pos = self.pos + 1
+      self.emit(Match, start, line, line_start)
+    }
+    '/' =>
+      if self.regex_ok {
+        self.scan_regex(start, line, line_start)
+      } else {
+        self.pos = self.pos + 1
+        if self.peek(0) == Some('=') {
+          self.pos = self.pos + 1
+          self.emit(DivAssign, start, line, line_start)
+        } else {
+          self.emit(Slash, start, line, line_start)
+        }
+      }
+    '"' => self.scan_string(start, line, line_start)
+    '.' =>
+      if self.peek(1) is Some(d) && is_digit(d) {
+        self.scan_number(start, line, line_start)
+      } else {
+        self.pos = self.pos + 1
+        self.emit(Invalid("unexpected '.'"), start, line, line_start)
+      }
+    _ =>
+      if is_digit(c) {
+        self.scan_number(start, line, line_start)
+      } else if is_ident_start(c) {
+        self.scan_ident(start, line, line_start)
+      } else {
+        self.pos = self.pos + 1
+        self.emit(
+          Invalid("unexpected character '\{c}'"),
+          start,
+          line,
+          line_start,
+        )
+      }
+  }
+}
+
+///|
+fn Lexer::scan_ident(
+  self : Lexer,
+  start : Int32,
+  line : Int32,
+  line_start : Int32,
+) -> Token {
+  while !self.at_end() && is_ident_char(self.chars[self.pos]) {
+    self.pos = self.pos + 1
+  }
+  let text = String::from_array(self.chars[start:self.pos])
+  match keyword_kind(text) {
+    Some(kind) => self.emit(kind, start, line, line_start)
+    None => self.emit(Ident(text), start, line, line_start)
+  }
+}
+
+///|
+fn Lexer::scan_number(
+  self : Lexer,
+  start : Int32,
+  line : Int32,
+  line_start : Int32,
+) -> Token {
+  while !self.at_end() && is_digit(self.chars[self.pos]) {
+    self.pos = self.pos + 1
+  }
+  if !self.at_end() && self.chars[self.pos] == '.' {
+    self.pos = self.pos + 1
+    while !self.at_end() && is_digit(self.chars[self.pos]) {
+      self.pos = self.pos + 1
+    }
+  }
+  if !self.at_end() &&
+    (self.chars[self.pos] == 'e' || self.chars[self.pos] == 'E') {
+    let mut lookahead = self.pos + 1
+    if lookahead < self.chars.length() &&
+      (self.chars[lookahead] == '+' || self.chars[lookahead] == '-') {
+      lookahead = lookahead + 1
+    }
+    if lookahead < self.chars.length() && is_digit(self.chars[lookahead]) {
+      self.pos = lookahead
+      while !self.at_end() && is_digit(self.chars[self.pos]) {
+        self.pos = self.pos + 1
+      }
+    }
+  }
+  let text = String::from_array(self.chars[start:self.pos])
+  self.emit(Number(decimal_value(text)), start, line, line_start)
+}
+
+///|
+fn decimal_value(text : String) -> Double {
+  let cs = text.to_array()
+  let n = cs.length()
+  let mut i = 0
+  let mut value = 0.0
+  while i < n && is_digit(cs[i]) {
+    value = value * 10.0 + (cs[i].to_int() - 48).to_double()
+    i = i + 1
+  }
+  if i < n && cs[i] == '.' {
+    i = i + 1
+    let mut scale = 0.1
+    while i < n && is_digit(cs[i]) {
+      value = value + (cs[i].to_int() - 48).to_double() * scale
+      scale = scale * 0.1
+      i = i + 1
+    }
+  }
+  if i < n && (cs[i] == 'e' || cs[i] == 'E') {
+    i = i + 1
+    let mut negative = false
+    if i < n && (cs[i] == '+' || cs[i] == '-') {
+      negative = cs[i] == '-'
+      i = i + 1
+    }
+    let mut exponent = 0
+    while i < n && is_digit(cs[i]) {
+      exponent = exponent * 10 + (cs[i].to_int() - 48)
+      i = i + 1
+    }
+    while exponent > 0 {
+      if negative {
+        value = value / 10.0
+      } else {
+        value = value * 10.0
+      }
+      exponent = exponent - 1
+    }
+  }
+  value
+}
+
+///|
+fn Lexer::scan_string(
+  self : Lexer,
+  start : Int32,
+  line : Int32,
+  line_start : Int32,
+) -> Token {
+  self.pos = self.pos + 1 // opening quote
+  let buf = StringBuilder()
+  while !self.at_end() {
+    let c = self.chars[self.pos]
+    self.pos = self.pos + 1
+    if c == '"' {
+      return self.emit(Str(buf.to_string()), start, line, line_start)
+    }
+    if c == '\n' {
+      self.line = self.line + 1
+      self.line_start = self.pos
+      return self.emit(Invalid("newline in string"), start, line, line_start)
+    }
+    if c == '\\' {
+      if self.at_end() {
+        break
+      }
+      let esc = self.chars[self.pos]
+      self.pos = self.pos + 1
+      match esc {
+        'n' => buf.write_char('\n')
+        't' => buf.write_char('\t')
+        'r' => buf.write_char('\r')
+        'b' => buf.write_char('\u{8}')
+        'f' => buf.write_char('\u{C}')
+        'v' => buf.write_char('\u{B}')
+        'a' => buf.write_char('\u{7}')
+        '"' => buf.write_char('"')
+        '\\' => buf.write_char('\\')
+        '/' => buf.write_char('/')
+        '0'..<='7' => {
+          let mut code = esc.to_int() - 48
+          let mut k = 1
+          while k < 3 && !self.at_end() {
+            let d = self.chars[self.pos]
+            if d >= '0' && d <= '7' {
+              code = code * 8 + (d.to_int() - 48)
+              self.pos = self.pos + 1
+              k = k + 1
+            } else {
+              break
+            }
+          }
+          buf.write_char(code.unsafe_to_char())
+        }
+        '\n' => {
+          self.line = self.line + 1
+          self.line_start = self.pos
+        }
+        _ => buf.write_char(esc)
+      }
+    } else {
+      buf.write_char(c)
+    }
+  }
+  self.emit(Invalid("unterminated string"), start, line, line_start)
+}
+
+///|
+fn Lexer::scan_regex(
+  self : Lexer,
+  start : Int32,
+  line : Int32,
+  line_start : Int32,
+) -> Token {
+  self.pos = self.pos + 1 // opening slash
+  let buf = StringBuilder()
+  while !self.at_end() {
+    let c = self.chars[self.pos]
+    if c == '/' {
+      self.pos = self.pos + 1
+      return self.emit(Regex(buf.to_string()), start, line, line_start)
+    }
+    if c == '\n' {
+      self.line = self.line + 1
+      self.line_start = self.pos + 1
+      self.pos = self.pos + 1
+      return self.emit(Invalid("newline in regex"), start, line, line_start)
+    }
+    self.pos = self.pos + 1
+    if c == '\\' {
+      if self.at_end() {
+        break
+      }
+      let esc = self.chars[self.pos]
+      self.pos = self.pos + 1
+      if esc == '/' {
+        buf.write_char('/')
+      } else if esc == '\n' {
+        self.line = self.line + 1
+        self.line_start = self.pos
+      } else {
+        buf.write_char('\\')
+        buf.write_char(esc)
+      }
+    } else if c == '[' {
+      buf.write_char('[')
+      if !self.at_end() && self.chars[self.pos] == '^' {
+        buf.write_char('^')
+        self.pos = self.pos + 1
+      }
+      if !self.at_end() && self.chars[self.pos] == ']' {
+        buf.write_char(']')
+        self.pos = self.pos + 1
+      }
+      while !self.at_end() && self.chars[self.pos] != ']' {
+        let b = self.chars[self.pos]
+        if b == '\n' {
+          self.line = self.line + 1
+          self.line_start = self.pos + 1
+          self.pos = self.pos + 1
+          return self.emit(Invalid("newline in regex"), start, line, line_start)
+        }
+        buf.write_char(b)
+        self.pos = self.pos + 1
+        if b == '\\' && !self.at_end() {
+          buf.write_char(self.chars[self.pos])
+          self.pos = self.pos + 1
+        }
+      }
+      if !self.at_end() && self.chars[self.pos] == ']' {
+        buf.write_char(']')
+        self.pos = self.pos + 1
+      }
+    } else {
+      buf.write_char(c)
+    }
+  }
+  self.emit(Invalid("unterminated regex"), start, line, line_start)
+}

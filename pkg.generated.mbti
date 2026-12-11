@@ -1,0 +1,103 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "jamhenry/moonawk"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn version() -> String
+
+// Errors
+
+// Types and methods
+pub struct Lexer {
+  chars : Array[Char]
+  mut pos : Int32
+  mut line : Int32
+  mut line_start : Int32
+  mut regex_ok : Bool
+}
+pub fn Lexer::new(String) -> Self
+pub fn Lexer::scan(Self) -> Token
+
+#derive(Eq, @debug.Debug)
+pub struct Token {
+  kind : TokenKind
+  line : Int32
+  col : Int32
+  start : Int32
+  end : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TokenKind {
+  Eof
+  Newline
+  Number(Double)
+  Str(String)
+  Regex(String)
+  Ident(String)
+  KwBegin
+  KwEnd
+  KwFunction
+  KwIf
+  KwElse
+  KwWhile
+  KwFor
+  KwDo
+  KwBreak
+  KwContinue
+  KwNext
+  KwExit
+  KwReturn
+  KwDelete
+  KwIn
+  KwGetline
+  KwPrint
+  KwPrintf
+  LBrace
+  RBrace
+  LParen
+  RParen
+  LBracket
+  RBracket
+  Semicolon
+  Comma
+  Question
+  Colon
+  Dollar
+  Assign
+  AddAssign
+  SubAssign
+  MulAssign
+  DivAssign
+  ModAssign
+  PowAssign
+  Incr
+  Decr
+  Plus
+  Minus
+  Star
+  Slash
+  Percent
+  Caret
+  EqOp
+  NeOp
+  LtOp
+  LeOp
+  GtOp
+  GeOp
+  Match
+  NotMatch
+  AndAnd
+  OrOr
+  Not
+  Pipe
+  Append
+  Invalid(String)
+}
+
+// Type aliases
+
+// Traits
