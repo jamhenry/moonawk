@@ -1,0 +1,6 @@
+import {
+  "jamhenry/moonawk" @lib,
+  "moonbitlang/core/env",
+}
+
+pkgtype(kind: "executable")
