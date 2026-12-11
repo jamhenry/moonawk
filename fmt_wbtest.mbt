@@ -72,3 +72,13 @@ test "printf argument reuse and missing" {
   inspect(format_values("%d %d", [VNum(1.0)], "%.6g"), content="1 0")
   inspect(fargs([]), content="")
 }
+
+///|
+test "printf hex floats" {
+  inspect(format_values("%a", [VNum(42.0)], "%.6g"), content="0x1.5p+5")
+  inspect(format_values("%a", [VNum(0.5)], "%.6g"), content="0x1p-1")
+  inspect(format_values("%a", [VNum(-4.0)], "%.6g"), content="-0x1p+2")
+  inspect(format_values("%A", [VNum(42.0)], "%.6g"), content="0X1.5P+5")
+  inspect(format_values("%.2a", [VNum(1.0)], "%.6g"), content="0x1.00p+0")
+  inspect(format_values("%a", [VNum(0.0)], "%.6g"), content="0x0p+0")
+}

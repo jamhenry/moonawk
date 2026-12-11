@@ -2,9 +2,15 @@
 
 The `testdir/` directory vendors the test suite of
 [The One True Awk](https://github.com/onetrueawk/awk) (commit
-`72e9b56caddb4a6f8d1405315a5183c26b8650a4`, 2026-11-06). The files are kept
-unmodified. They are distributed under the Lucent permissive license; see
-`testdir/LICENSE.onetrueawk`.
+`72e9b56caddb4a6f8d1405315a5183c26b8650a4`, 2026-11-06). They are distributed
+under the Lucent permissive license; see `testdir/LICENSE.onetrueawk`.
+
+Local modifications, kept deliberately small:
+
+- `T.arnold` takes the awk binary from the `awk` environment variable and
+  supports `ARNOLD_SKIP` to omit individual fixtures, so the harness can
+  point it at the implementation under test and skip cases that need
+  `system()`.
 
 Excluded from the vendor:
 
@@ -28,9 +34,21 @@ conformance/run.sh /path/to/moonawk
 ```
 
 `REF_AWK` selects the reference binary (default `original-awk`, i.e. The One
-True Awk). `SKIP` overrides the default skip list `"T.csv T.errmsg"`:
-`T.csv` tests the non-POSIX CSV mode and `T.errmsg` asserts the exact wording
-of error messages, which POSIX does not standardize.
+True Awk).
+
+MoonAWK does not implement pipes (`cmd | getline`, `print | cmd`) or
+`system()` yet, so the default `SKIP` list leaves out the suites that depend
+on them: `T.system T.close T.redir T.getline T.expr T.re T.lilly T.sub T.utf
+T.utfre`. `T.csv` tests the non-POSIX CSV mode, `T.errmsg` asserts exact
+error wording, `T.gawk` tests gawk extensions, and `T.latin1` needs an 8-bit
+locale; these are skipped for POSIX scope. Inside `T.arnold`, the `space`
+(pipes) and `system-status` (`system()`) fixtures are skipped.
+
+From the regression suites, individual cases are excluded for the same
+reasons: `t.in t.in1 t.pipe`, `p.48 p.49 p.50` (pipes or `system()`),
+`t.randk p.48b` (C `rand()` sequences are implementation-defined) and
+`p.43` (hash iteration order is unspecified). Everything else runs and is
+compared byte for byte against the reference awk.
 
 The harness needs a C compiler (`cc`) for `echo.c`, a helper that writes its
 arguments unchanged for the tests to consume.

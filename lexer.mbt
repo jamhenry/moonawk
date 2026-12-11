@@ -229,7 +229,15 @@ pub fn Lexer::scan(self : Lexer) -> Token {
     }
     '*' => {
       self.pos = self.pos + 1
-      if self.peek(0) == Some('=') {
+      if self.peek(0) == Some('*') {
+        self.pos = self.pos + 1
+        if self.peek(0) == Some('=') {
+          self.pos = self.pos + 1
+          self.emit(PowAssign, start, line, line_start)
+        } else {
+          self.emit(Caret, start, line, line_start)
+        }
+      } else if self.peek(0) == Some('=') {
         self.pos = self.pos + 1
         self.emit(MulAssign, start, line, line_start)
       } else {

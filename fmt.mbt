@@ -278,6 +278,94 @@ fn unsigned_radix(u : UInt64, radix : UInt64, upper : Bool) -> String {
 }
 
 ///|
+fn hex_val_char(d : Int32, upper : Bool) -> Char {
+  if d < 10 {
+    ('0'.to_int() + d).unsafe_to_char()
+  } else if upper {
+    ('A'.to_int() + d - 10).unsafe_to_char()
+  } else {
+    ('a'.to_int() + d - 10).unsafe_to_char()
+  }
+}
+
+///|
+/// %a / %A: C99 hexadecimal floating point, e.g. 42 -> "0x1.5p+5".
+fn format_hex_float(
+  absn : Double,
+  prec : Int32,
+  alt : Bool,
+  upper : Bool,
+) -> String {
+  let prefix = if upper { "0X" } else { "0x" }
+  let pchar = if upper { 'P' } else { 'p' }
+  let mut expv = 0
+  let mut m = absn
+  if m != 0.0 {
+    while m >= 2.0 {
+      m = m / 2.0
+      expv = expv + 1
+    }
+    while m < 1.0 {
+      m = m * 2.0
+      expv = expv - 1
+    }
+  }
+  let mut lead = if m != 0.0 { 1 } else { 0 }
+  let mut frac = m - lead.to_double()
+  let ds : Array[Int32] = []
+  let want = if prec < 0 { 13 } else { prec }
+  let mut k = 0
+  while k < want {
+    frac = frac * 16.0
+    let dv = frac.to_int()
+    ds.push(dv)
+    frac = frac - dv.to_double()
+    k = k + 1
+  }
+  if prec >= 0 {
+    let nd = (frac * 16.0).to_int()
+    if nd >= 8 {
+      let mut j = ds.length() - 1
+      let mut carry = 1
+      while j >= 0 && carry > 0 {
+        let v = ds[j] + carry
+        ds[j] = v % 16
+        carry = v / 16
+        j = j - 1
+      }
+      if carry > 0 {
+        lead = 1
+        expv = expv + 1
+      }
+    }
+  } else {
+    while ds.length() > 0 && ds[ds.length() - 1] == 0 {
+      let _ = ds.pop()
+    }
+  }
+  let sb = StringBuilder()
+  sb.write_string(prefix)
+  sb.write_char(hex_val_char(lead, upper))
+  if ds.length() > 0 || alt {
+    sb.write_char('.')
+  }
+  let mut i = 0
+  while i < ds.length() {
+    sb.write_char(hex_val_char(ds[i], upper))
+    i = i + 1
+  }
+  sb.write_char(pchar)
+  if expv >= 0 {
+    sb.write_char('+')
+  } else {
+    sb.write_char('-')
+    expv = -expv
+  }
+  sb.write_string(expv.to_string())
+  sb.to_string()
+}
+
+///|
 /// Formats `args` with a printf format string, AWK style.
 pub fn format_values(
   fmt : String,
@@ -401,10 +489,10 @@ pub fn format_values(
           pad_string(prefix, digits, width, left, zero && prec < 0),
         )
       }
-      'e' | 'E' | 'f' | 'F' | 'g' | 'G' => {
+      'e' | 'E' | 'f' | 'F' | 'g' | 'G' | 'a' | 'A' => {
         let d = arg.to_num()
         let prec0 = if prec < 0 { 6 } else { prec }
-        let upper = spec == 'E' || spec == 'F' || spec == 'G'
+        let upper = spec == 'E' || spec == 'F' || spec == 'G' || spec == 'A'
         if d.is_nan() {
           let body = if upper { "NAN" } else { "nan" }
           out.write_string(pad_string("", body, width, left, false))
@@ -429,6 +517,7 @@ pub fn format_values(
               let (mant, e) = exp_parts(a, prec0)
               mant + exp_suffix(e, upper)
             }
+            'a' | 'A' => format_hex_float(a, prec, alt, upper)
             _ => format_general(a, prec0, alt, upper)
           }
           let sign = if negative {

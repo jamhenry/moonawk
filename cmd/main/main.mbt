@@ -117,6 +117,9 @@ fn split_var_assignment(text : String) -> (String, String) {
 
 ///|
 fn read_program_file(path : String) -> String {
+  if path == "-" {
+    return read_program_stdin()
+  }
   @fs.read_file_to_string(path) catch {
     @fs.IOError(msg) => {
       eprintln("moonawk: can't open program file '\{path}': \{msg}")
@@ -127,6 +130,9 @@ fn read_program_file(path : String) -> String {
 
 ///|
 fn write_stdout(text : String) -> Unit {
+  if text.length() == 0 {
+    return
+  }
   @fs.write_string_to_file("/dev/stdout", text) catch {
     @fs.IOError(_) => {
       let n = text.length()
@@ -140,19 +146,80 @@ fn write_stdout(text : String) -> Unit {
 }
 
 ///|
+fn find_line_number(msg : String) -> Int32? {
+  let needle = "line ".to_array()
+  let cs = msg.to_array()
+  let mut i = 0
+  let n = cs.length()
+  while i + needle.length() <= n {
+    let mut k = 0
+    let mut hit = true
+    while k < needle.length() {
+      if cs[i + k] != needle[k] {
+        hit = false
+        break
+      }
+      k = k + 1
+    }
+    if hit {
+      let mut j = i + needle.length()
+      let mut value = 0
+      let mut digits = 0
+      while j < n && cs[j] >= '0' && cs[j] <= '9' {
+        value = value * 10 + (cs[j].to_int() - '0'.to_int())
+        digits = digits + 1
+        j = j + 1
+      }
+      if digits > 0 {
+        return Some(value)
+      }
+    }
+    i = i + 1
+  }
+  None
+}
+
+///|
 fn run_awk(
   prog_text : String,
+  file_starts : Array[(String, Int32)],
   operands : Array[String],
   fs : String?,
   assigns : Array[String],
+  argv0 : String,
 ) -> Unit {
   let prog = @lib.parse_program(prog_text) catch {
     @lib.ParseError(msg) => {
-      eprintln("moonawk: syntax error: \{msg}")
+      let mut reported = false
+      if file_starts.length() > 1 {
+        match find_line_number(msg) {
+          Some(line) => {
+            let mut k = 0
+            while k < file_starts.length() {
+              let (name, start) = file_starts[k]
+              let end = if k + 1 < file_starts.length() {
+                file_starts[k + 1].1
+              } else {
+                2147483647
+              }
+              if line >= start && line < end {
+                eprintln("moonawk: syntax error in file \{name}: \{msg}")
+                reported = true
+                break
+              }
+              k = k + 1
+            }
+          }
+          None => ()
+        }
+      }
+      if !reported {
+        eprintln("moonawk: syntax error: \{msg}")
+      }
       @env.exit(2)
     }
   }
-  let interp = @lib.Interp::new(prog, operands)
+  let interp = @lib.Interp::new(prog, operands, argv0~)
   if fs is Some(f) {
     let sep = if f == "t" { "\t" } else { f }
     interp.assign_global("FS", unescape(sep)) catch {
@@ -241,16 +308,32 @@ fn main {
       i = i + 1
     }
   }
+  let mut run_program_files : Array[(String, Int32)] = []
   let program = if prog_files.length() > 0 {
     let sb = StringBuilder()
+    let starts : Array[(String, Int32)] = []
+    let mut line = 1
     let mut k = 0
     while k < prog_files.length() {
-      if k > 0 {
+      let content = read_program_file(prog_files[k])
+      starts.push((prog_files[k], line))
+      sb.write_string(content)
+      if content.length() == 0 ||
+        content.code_unit_at(content.length() - 1) != '\n' {
         sb.write_char('\n')
+        line = line + 1
       }
-      sb.write_string(read_program_file(prog_files[k]))
+      let cs = content.to_array()
+      let mut j = 0
+      while j < cs.length() {
+        if cs[j] == '\n' {
+          line = line + 1
+        }
+        j = j + 1
+      }
       k = k + 1
     }
+    run_program_files = starts
     sb.to_string()
   } else if prog_text is Some(t) {
     t
@@ -259,5 +342,5 @@ fn main {
     @env.exit(2)
     ""
   }
-  run_awk(program, operands, fs_opt, assigns)
+  run_awk(program, run_program_files, operands, fs_opt, assigns, argv[0])
 }

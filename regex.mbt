@@ -213,12 +213,26 @@ fn RegexParser::parse_atom(self : RegexParser) -> RegexNode raise RegexError {
         None => raise RegexError("trailing backslash")
       }
       self.pos = self.pos + 1
-      self.mk(NChar(c))
+      self.mk(NChar(decode_escape(c)))
     }
     Some(c) => {
       self.pos = self.pos + 1
       self.mk(NChar(c))
     }
+  }
+}
+
+///|
+fn decode_escape(c : Char) -> Char {
+  match c {
+    'n' => '\n'
+    't' => '\t'
+    'r' => '\r'
+    'f' => '\u{0C}'
+    'v' => '\u{0B}'
+    'a' => '\u{07}'
+    'b' => '\u{08}'
+    _ => c
   }
 }
 
@@ -235,7 +249,7 @@ fn RegexParser::parse_class_char(self : RegexParser) -> Char raise RegexError {
       None => raise RegexError("unterminated bracket expression")
     }
     self.pos = self.pos + 1
-    escaped
+    decode_escape(escaped)
   } else {
     self.pos = self.pos + 1
     c

@@ -53,6 +53,8 @@ pub struct Interp {
   priv mut fields : Array[String]
   priv mut fields_valid : Bool
   priv mut record_valid : Bool
+  priv mut record_ofs : String
+  priv mut seen_file_operand : Bool
   priv out_buf : StringBuilder
   priv redirs : Map[String, RedirectBuf]
   priv file_streams : Map[String, InputStream]
@@ -68,7 +70,11 @@ pub struct Interp {
 }
 
 ///|
-pub fn Interp::new(program : Program, operands : Array[String]) -> Interp {
+pub fn Interp::new(
+  program : Program,
+  operands : Array[String],
+  argv0~ : String = "moonawk",
+) -> Interp {
   let globals : Map[String, Value] = Map([])
   globals.set("FS", VStr(" "))
   globals.set("RS", VStr("\n"))
@@ -84,7 +90,7 @@ pub fn Interp::new(program : Program, operands : Array[String]) -> Interp {
   globals.set("RLENGTH", VNum(0.0))
   let arrays : Map[String, Map[String, Value]] = Map([])
   let argv : Map[String, Value] = Map([])
-  argv.set("0", VStr("moonawk"))
+  argv.set("0", VStr(argv0))
   let mut i = 0
   while i < operands.length() {
     argv.set((i + 1).to_string(), VStr(operands[i]))
@@ -114,6 +120,8 @@ pub fn Interp::new(program : Program, operands : Array[String]) -> Interp {
     fields: [],
     fields_valid: false,
     record_valid: true,
+    record_ofs: " ",
+    seen_file_operand: false,
     out_buf: StringBuilder(),
     redirs: Map([]),
     file_streams: Map([]),
@@ -377,7 +385,7 @@ fn Interp::ensure_fields(self : Interp) -> Unit raise AwkError {
 ///|
 fn Interp::ensure_record(self : Interp) -> Unit {
   if !self.record_valid {
-    let ofs = self.get_global_str("OFS", " ")
+    let ofs = self.record_ofs
     let sb = StringBuilder()
     let mut i = 0
     while i < self.fields.length() {
@@ -393,9 +401,12 @@ fn Interp::ensure_record(self : Interp) -> Unit {
 }
 
 ///|
-fn Interp::set_record(self : Interp, rec : String) -> Unit {
+fn Interp::set_record(self : Interp, rec : String) -> Unit raise AwkError {
   self.record = rec
-  self.fields_valid = false
+  self.record_ofs = self.get_global_str("OFS", " ")
+  let fs = self.get_global_str("FS", " ")
+  self.fields = self.split_fields(rec, fs)
+  self.fields_valid = true
   self.record_valid = true
 }
 
@@ -424,9 +435,7 @@ fn Interp::set_field(
     raise AwkError("negative field index")
   }
   if n == 0 {
-    self.record = v.to_str(self.convfmt())
-    self.fields_valid = false
-    self.record_valid = true
+    self.set_record(v.to_str(self.convfmt()))
   } else {
     self.ensure_fields()
     while self.fields.length() < n {
@@ -434,6 +443,7 @@ fn Interp::set_field(
     }
     self.fields[n - 1] = v.to_str(self.convfmt())
     self.record_valid = false
+    self.record_ofs = self.get_global_str("OFS", " ")
   }
 }
 
@@ -452,6 +462,7 @@ fn Interp::set_nf(self : Interp, v : Value) -> Unit raise AwkError {
     self.fields.push("")
   }
   self.record_valid = false
+  self.record_ofs = self.get_global_str("OFS", " ")
   self.fields_valid = true
 }
 
@@ -956,7 +967,11 @@ fn Interp::exec_getline(
     GMain => self.getline_main()
     GFile(expr) => {
       let name = self.eval(expr).to_str(self.convfmt())
-      self.getline_file(name)
+      let (ok, r) = self.getline_file(name)
+      if !ok {
+        return VNum(-1.0)
+      }
+      r
     }
     GPipe(_) => raise AwkError("pipes are not supported yet")
   }
@@ -1000,17 +1015,27 @@ fn Interp::getline_main(self : Interp) -> String? raise AwkError {
 }
 
 ///|
-fn Interp::getline_file(self : Interp, name : String) -> String? raise AwkError {
+fn Interp::getline_file(
+  self : Interp,
+  name : String,
+) -> (Bool, String?) raise AwkError {
+  if name != "-" && !@fs.path_exists(name) {
+    return (false, None)
+  }
   if !self.file_streams.contains(name) {
-    let content = read_disk_file(name)
+    let content = if name == "-" {
+      self.read_stdin()
+    } else {
+      read_disk_file(name)
+    }
     let stream : InputStream = { chars: content.to_array(), offset: 0, }
     self.file_streams.set(name, stream)
   }
   let stream = match self.file_streams.get(name) {
     Some(s) => s
-    None => return None
+    None => return (true, None)
   }
-  self.next_record(stream)
+  (true, self.next_record(stream))
 }
 
 ///|
@@ -1143,8 +1168,10 @@ fn Interp::open_next_source(self : Interp) -> Bool raise AwkError {
           continue
         }
         None => {
-          let name = if arg == "-" { "-" } else { arg }
+          let name = arg
+          self.seen_file_operand = true
           let content = if arg == "-" {
+            self.stdin_used = true
             self.read_stdin()
           } else {
             read_disk_file(arg)
@@ -1156,7 +1183,7 @@ fn Interp::open_next_source(self : Interp) -> Bool raise AwkError {
           done = true
         }
       }
-    } else if !self.stdin_used && argc <= 1 {
+    } else if !self.stdin_used && !self.seen_file_operand {
       self.stdin_used = true
       let content = self.read_stdin()
       self.main_stream = Some({ chars: content.to_array(), offset: 0, })
@@ -1175,10 +1202,7 @@ fn Interp::open_next_source(self : Interp) -> Bool raise AwkError {
 fn Interp::read_stdin(self : Interp) -> String raise AwkError {
   match self.stdin_override {
     Some(s) => s
-    None =>
-      @fs.read_file_to_string("/dev/stdin") catch {
-        @fs.IOError(msg) => raise AwkError("can't read standard input: \{msg}")
-      }
+    None => read_stdin_raw()
   }
 }
 

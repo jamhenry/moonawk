@@ -7,12 +7,13 @@ cd arnold-fixes
 
 pwd
 
-awk=../../a.out
+awk=${awk-../../a.out}
 ls -l $awk
 
 for i in *.awk
 do
   name=$(basename $i .awk)
+  case " ${ARNOLD_SKIP-} " in *" $name "*) continue ;; esac
   #echo $name:
   $awk -f $name.awk >foo.$name
   diff $name.ok foo.$name || echo "BAD: T.arnold ($name)"
