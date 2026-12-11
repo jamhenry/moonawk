@@ -1,0 +1,1431 @@
+///|
+/// Runtime errors and control-flow signals.
+///
+/// `next`, `exit`, `break`, `continue` and `return` travel as exceptions so
+/// that user functions and nested blocks propagate them naturally; the
+/// evaluator catches each one at the construct that owns it.
+pub(all) suberror AwkError {
+  AwkError(String)
+  ExitSignal(Int32)
+  NextSignal
+  NextFileSignal
+  BreakSignal
+  ContinueSignal
+  ReturnSignal(Value)
+}
+
+///|
+priv struct Frame {
+  scalars : Map[String, Value]
+  array_refs : Map[String, String]
+  /// Parameters passed from a possibly-array global; activated on first use.
+  lazy_refs : Map[String, String]
+  params : Map[String, Bool]
+}
+
+///|
+priv struct RedirectBuf {
+  content : StringBuilder
+  append : Bool
+}
+
+///|
+priv struct InputStream {
+  chars : Array[Char]
+  mut offset : Int32
+}
+
+///|
+priv enum LValue {
+  LVar(String)
+  LField(Int32)
+  LElem(String, String)
+}
+
+///|
+pub struct Interp {
+  priv prog : Program
+  priv globals : Map[String, Value]
+  priv arrays : Map[String, Map[String, Value]]
+  priv frames : Array[Frame]
+  priv mut local_seq : Int32
+  priv mut record : String
+  priv mut fields : Array[String]
+  priv mut fields_valid : Bool
+  priv mut record_valid : Bool
+  priv out_buf : StringBuilder
+  priv redirs : Map[String, RedirectBuf]
+  priv file_streams : Map[String, InputStream]
+  priv regex_cache : Map[String, Regex]
+  priv mut arg_index : Int32
+  priv mut stdin_override : String?
+  priv mut stdin_used : Bool
+  priv mut main_stream : InputStream?
+  priv mut exit_code : Int32
+  priv range_active : Array[Bool]
+  priv mut rng_state : UInt64
+  priv mut rand_seed : Double
+}
+
+///|
+pub fn Interp::new(program : Program, operands : Array[String]) -> Interp {
+  let globals : Map[String, Value] = Map([])
+  globals.set("FS", VStr(" "))
+  globals.set("RS", VStr("\n"))
+  globals.set("OFS", VStr(" "))
+  globals.set("ORS", VStr("\n"))
+  globals.set("SUBSEP", VStr("\u{1C}"))
+  globals.set("CONVFMT", VStr("%.6g"))
+  globals.set("OFMT", VStr("%.6g"))
+  globals.set("NR", VNum(0.0))
+  globals.set("FNR", VNum(0.0))
+  globals.set("FILENAME", VStr(""))
+  globals.set("RSTART", VNum(0.0))
+  globals.set("RLENGTH", VNum(0.0))
+  let arrays : Map[String, Map[String, Value]] = Map([])
+  let argv : Map[String, Value] = Map([])
+  argv.set("0", VStr("moonawk"))
+  let mut i = 0
+  while i < operands.length() {
+    argv.set((i + 1).to_string(), VStr(operands[i]))
+    i = i + 1
+  }
+  arrays.set("ARGV", argv)
+  globals.set("ARGC", VNum((operands.length() + 1).to_double()))
+  let environ : Map[String, Value] = Map([])
+  for k, v in @env.get_env_vars() {
+    environ.set(k, VStr(v))
+  }
+  arrays.set("ENVIRON", environ)
+  let rules = program.rules
+  let range_active : Array[Bool] = []
+  let mut r = 0
+  while r < rules.length() {
+    range_active.push(false)
+    r = r + 1
+  }
+  {
+    prog: program,
+    globals,
+    arrays,
+    frames: [],
+    local_seq: 0,
+    record: "",
+    fields: [],
+    fields_valid: false,
+    record_valid: true,
+    out_buf: StringBuilder(),
+    redirs: Map([]),
+    file_streams: Map([]),
+    regex_cache: Map([]),
+    arg_index: 1,
+    stdin_override: None,
+    stdin_used: false,
+    main_stream: None,
+    exit_code: 0,
+    range_active,
+    rng_state: 0x9E3779B97F4A7C15UL,
+    rand_seed: 1.0,
+  }
+}
+
+///|
+pub fn Interp::set_stdin(self : Interp, content : String) -> Unit {
+  self.stdin_override = Some(content)
+}
+
+///|
+pub fn Interp::output(self : Interp) -> String {
+  self.out_buf.to_string()
+}
+
+///|
+pub fn Interp::exit_code(self : Interp) -> Int32 {
+  self.exit_code
+}
+
+///|
+pub fn Interp::convfmt(self : Interp) -> String {
+  match self.globals.get("CONVFMT") {
+    Some(v) => v.to_str("%.6g")
+    None => "%.6g"
+  }
+}
+
+///|
+pub fn Interp::ofmt(self : Interp) -> String {
+  match self.globals.get("OFMT") {
+    Some(v) => v.to_str("%.6g")
+    None => "%.6g"
+  }
+}
+
+///|
+pub fn Interp::subsep(self : Interp) -> String {
+  match self.globals.get("SUBSEP") {
+    Some(v) => v.to_str(self.convfmt())
+    None => "\u{1C}"
+  }
+}
+
+///|
+fn Interp::get_global_str(
+  self : Interp,
+  name : String,
+  default : String,
+) -> String {
+  match self.globals.get(name) {
+    Some(v) => v.to_str(self.convfmt())
+    None => default
+  }
+}
+
+///|
+fn Interp::top_frame(self : Interp) -> Frame? {
+  if self.frames.length() > 0 {
+    Some(self.frames[self.frames.length() - 1])
+  } else {
+    None
+  }
+}
+
+///|
+fn Interp::array_by_name(self : Interp, name : String) -> Map[String, Value] {
+  match self.arrays.get(name) {
+    Some(m) => m
+    None => {
+      let m : Map[String, Value] = Map([])
+      self.arrays.set(name, m)
+      m
+    }
+  }
+}
+
+///|
+fn Interp::known_array_name(self : Interp, name : String) -> String? {
+  match self.top_frame() {
+    Some(f) =>
+      match f.array_refs.get(name) {
+        Some(actual) => Some(actual)
+        None =>
+          if f.scalars.contains(name) || f.params.contains(name) {
+            None
+          } else if self.arrays.contains(name) {
+            Some(name)
+          } else {
+            None
+          }
+      }
+    None => if self.arrays.contains(name) { Some(name) } else { None }
+  }
+}
+
+///|
+fn Interp::has_scalar(self : Interp, name : String) -> Bool {
+  let local_hit = match self.top_frame() {
+    Some(f) =>
+      f.scalars.contains(name) ||
+      f.lazy_refs.contains(name) ||
+      f.params.contains(name)
+    None => false
+  }
+  local_hit || self.globals.contains(name)
+}
+
+///|
+fn Interp::get_var(self : Interp, name : String) -> Value raise AwkError {
+  match self.top_frame() {
+    Some(f) => {
+      match f.scalars.get(name) {
+        Some(v) => return v
+        None => ()
+      }
+      if f.array_refs.contains(name) {
+        raise AwkError("can't read value of array '\{name}'")
+      }
+      match f.lazy_refs.get(name) {
+        Some(target) => {
+          if self.arrays.contains(target) {
+            raise AwkError("can't read value of array '\{name}'")
+          }
+          let v = match self.globals.get(target) {
+            Some(x) => x
+            None => VUninit
+          }
+          f.scalars.set(name, v)
+          return v
+        }
+        None => ()
+      }
+      if f.params.contains(name) {
+        f.scalars.set(name, VUninit)
+        return VUninit
+      }
+    }
+    None => ()
+  }
+  if name == "NF" {
+    return VNum(self.field_count().to_double())
+  }
+  if self.arrays.contains(name) {
+    raise AwkError("can't read value of array '\{name}'")
+  }
+  match self.globals.get(name) {
+    Some(v) => v
+    None => VUninit
+  }
+}
+
+///|
+fn Interp::set_var(
+  self : Interp,
+  name : String,
+  v : Value,
+) -> Unit raise AwkError {
+  match self.top_frame() {
+    Some(f) => {
+      if f.scalars.contains(name) {
+        f.scalars.set(name, v)
+        return
+      }
+      if f.array_refs.contains(name) {
+        raise AwkError("can't assign to array '\{name}'")
+      }
+      if f.lazy_refs.contains(name) || f.params.contains(name) {
+        f.scalars.set(name, v)
+        return
+      }
+    }
+    None => ()
+  }
+  if name == "NF" {
+    self.set_nf(v)
+    return
+  }
+  if self.arrays.contains(name) {
+    raise AwkError("can't assign to array '\{name}'")
+  }
+  self.globals.set(name, v)
+}
+
+///|
+fn Interp::array_ref(
+  self : Interp,
+  name : String,
+) -> Map[String, Value] raise AwkError {
+  match self.top_frame() {
+    Some(f) => {
+      match f.array_refs.get(name) {
+        Some(actual) => return self.array_by_name(actual)
+        None => ()
+      }
+      if f.scalars.contains(name) {
+        raise AwkError("can't use scalar '\{name}' as array")
+      }
+      match f.lazy_refs.get(name) {
+        Some(target) => {
+          let m = self.array_by_name(target)
+          f.array_refs.set(name, target)
+          return m
+        }
+        None => ()
+      }
+      if f.params.contains(name) {
+        let hidden = "\u{1F}loc\{self.local_seq}\u{1F}\{name}"
+        self.local_seq = self.local_seq + 1
+        let m : Map[String, Value] = Map([])
+        self.arrays.set(hidden, m)
+        f.array_refs.set(name, hidden)
+        return m
+      }
+    }
+    None => ()
+  }
+  if name == "NF" {
+    raise AwkError("can't use NF as array")
+  }
+  if self.globals.contains(name) {
+    raise AwkError("can't use scalar '\{name}' as array")
+  }
+  self.array_by_name(name)
+}
+
+///|
+fn Interp::field_count(self : Interp) -> Int32 raise AwkError {
+  self.ensure_fields()
+  self.fields.length()
+}
+
+///|
+fn Interp::ensure_fields(self : Interp) -> Unit raise AwkError {
+  if !self.fields_valid {
+    let fs = self.get_global_str("FS", " ")
+    self.fields = self.split_fields(self.record, fs)
+    self.fields_valid = true
+  }
+}
+
+///|
+fn Interp::ensure_record(self : Interp) -> Unit {
+  if !self.record_valid {
+    let ofs = self.get_global_str("OFS", " ")
+    let sb = StringBuilder()
+    let mut i = 0
+    while i < self.fields.length() {
+      if i > 0 {
+        sb.write_string(ofs)
+      }
+      sb.write_string(self.fields[i])
+      i = i + 1
+    }
+    self.record = sb.to_string()
+    self.record_valid = true
+  }
+}
+
+///|
+fn Interp::set_record(self : Interp, rec : String) -> Unit {
+  self.record = rec
+  self.fields_valid = false
+  self.record_valid = true
+}
+
+///|
+fn Interp::get_field(self : Interp, n : Int32) -> Value raise AwkError {
+  if n == 0 {
+    self.ensure_record()
+    v_input(self.record)
+  } else {
+    self.ensure_fields()
+    if n <= self.fields.length() {
+      v_input(self.fields[n - 1])
+    } else {
+      VUninit
+    }
+  }
+}
+
+///|
+fn Interp::set_field(
+  self : Interp,
+  n : Int32,
+  v : Value,
+) -> Unit raise AwkError {
+  if n < 0 {
+    raise AwkError("negative field index")
+  }
+  if n == 0 {
+    self.record = v.to_str(self.convfmt())
+    self.fields_valid = false
+    self.record_valid = true
+  } else {
+    self.ensure_fields()
+    while self.fields.length() < n {
+      self.fields.push("")
+    }
+    self.fields[n - 1] = v.to_str(self.convfmt())
+    self.record_valid = false
+  }
+}
+
+///|
+fn Interp::set_nf(self : Interp, v : Value) -> Unit raise AwkError {
+  let d = v.to_num()
+  if d < 0.0 {
+    raise AwkError("negative value assigned to NF")
+  }
+  let count = d.to_int64().to_int()
+  self.ensure_fields()
+  while self.fields.length() > count {
+    self.fields.pop() |> ignore
+  }
+  while self.fields.length() < count {
+    self.fields.push("")
+  }
+  self.record_valid = false
+  self.fields_valid = true
+}
+
+///|
+fn Interp::subscript_key(
+  self : Interp,
+  subs : Array[Expr],
+) -> String raise AwkError {
+  let convfmt = self.convfmt()
+  let subsep = self.subsep()
+  if subs.length() == 1 {
+    return self.eval(subs[0]).to_str(convfmt)
+  }
+  let sb = StringBuilder()
+  let mut i = 0
+  while i < subs.length() {
+    if i > 0 {
+      sb.write_string(subsep)
+    }
+    sb.write_string(self.eval(subs[i]).to_str(convfmt))
+    i = i + 1
+  }
+  sb.to_string()
+}
+
+///|
+fn Interp::eval(self : Interp, e : Expr) -> Value raise AwkError {
+  match e {
+    ENum(n) => VNum(n)
+    EStr(s) => VStr(s)
+    ERegex(src) => {
+      let re = self.compile_regex(src)
+      self.ensure_record()
+      VNum(if re.matches(self.record) { 1.0 } else { 0.0 })
+    }
+    EVar(name) => self.get_var(name)
+    EField(ix) => {
+      let v = self.eval(ix)
+      let idx = v.to_num().to_int64()
+      if idx < 0L {
+        raise AwkError("negative field index")
+      }
+      self.get_field(idx.to_int())
+    }
+    EIndex(name, subs) => {
+      let key = self.subscript_key(subs)
+      let m = self.array_ref(name)
+      match m.get(key) {
+        Some(v) => v
+        None => VUninit
+      }
+    }
+    ECall(name, args) => self.call(name, args)
+    EUnary(op, x) => {
+      let v = self.eval(x)
+      match op {
+        UNeg => VNum(-v.to_num())
+        UPos => VNum(v.to_num())
+        UNot => VNum(if v.is_true() { 0.0 } else { 1.0 })
+      }
+    }
+    EBinary(op, l, r) =>
+      match op {
+        OpMatch | OpNotMatch => {
+          let text = self.eval(l).to_str(self.convfmt())
+          let re = self.regex_of(r)
+          let hit = re.matches(text)
+          let result = match op {
+            OpMatch => hit
+            _ => !hit
+          }
+          VNum(if result { 1.0 } else { 0.0 })
+        }
+        _ => {
+          let a = self.eval(l)
+          let b = self.eval(r)
+          self.eval_binary(op, a, b)
+        }
+      }
+    EAnd(l, r) =>
+      if !self.eval(l).is_true() {
+        VNum(0.0)
+      } else {
+        VNum(if self.eval(r).is_true() { 1.0 } else { 0.0 })
+      }
+    EOr(l, r) =>
+      if self.eval(l).is_true() {
+        VNum(1.0)
+      } else {
+        VNum(if self.eval(r).is_true() { 1.0 } else { 0.0 })
+      }
+    ETernary(c, a, b) =>
+      if self.eval(c).is_true() {
+        self.eval(a)
+      } else {
+        self.eval(b)
+      }
+    EAssign(op, target, rhs) => {
+      let lv = self.resolve_lvalue(target)
+      let value = match op {
+        ASet => self.eval(rhs)
+        _ => {
+          let cur = self.lvalue_get(lv).to_num()
+          let rv = self.eval(rhs).to_num()
+          let result = match op {
+            AAdd => cur + rv
+            ASub => cur - rv
+            AMul => cur * rv
+            ADiv => cur / rv
+            AMod => cur % rv
+            _ => @math.pow(cur, rv)
+          }
+          VNum(result)
+        }
+      }
+      self.lvalue_set(lv, value)
+      value
+    }
+    EPreIncr(target) => {
+      let lv = self.resolve_lvalue(target)
+      let v = self.lvalue_get(lv).to_num() + 1.0
+      self.lvalue_set(lv, VNum(v))
+      VNum(v)
+    }
+    EPreDecr(target) => {
+      let lv = self.resolve_lvalue(target)
+      let v = self.lvalue_get(lv).to_num() - 1.0
+      self.lvalue_set(lv, VNum(v))
+      VNum(v)
+    }
+    EPostIncr(target) => {
+      let lv = self.resolve_lvalue(target)
+      let old = self.lvalue_get(lv).to_num()
+      self.lvalue_set(lv, VNum(old + 1.0))
+      VNum(old)
+    }
+    EPostDecr(target) => {
+      let lv = self.resolve_lvalue(target)
+      let old = self.lvalue_get(lv).to_num()
+      self.lvalue_set(lv, VNum(old - 1.0))
+      VNum(old)
+    }
+    EGetline(src, target) => self.exec_getline(src, target)
+    EIn(key_expr, name) => {
+      let key = self.eval(key_expr).to_str(self.convfmt())
+      let m = self.array_ref(name)
+      VNum(if m.contains(key) { 1.0 } else { 0.0 })
+    }
+    ETuple(_) => raise AwkError("unexpected tuple expression")
+  }
+}
+
+///|
+fn Interp::eval_binary(
+  self : Interp,
+  op : BinOp,
+  a : Value,
+  b : Value,
+) -> Value raise AwkError {
+  match op {
+    OpAdd => VNum(a.to_num() + b.to_num())
+    OpSub => VNum(a.to_num() - b.to_num())
+    OpMul => VNum(a.to_num() * b.to_num())
+    OpDiv => VNum(a.to_num() / b.to_num())
+    OpMod => VNum(a.to_num() % b.to_num())
+    OpPow => VNum(@math.pow(a.to_num(), b.to_num()))
+    OpConcat => {
+      let convfmt = self.convfmt()
+      VStr(a.to_str(convfmt) + b.to_str(convfmt))
+    }
+    OpLt => VNum(if a.cmp(b) < 0 { 1.0 } else { 0.0 })
+    OpLe => VNum(if a.cmp(b) <= 0 { 1.0 } else { 0.0 })
+    OpGt => VNum(if a.cmp(b) > 0 { 1.0 } else { 0.0 })
+    OpGe => VNum(if a.cmp(b) >= 0 { 1.0 } else { 0.0 })
+    OpEq => VNum(if a.cmp(b) == 0 { 1.0 } else { 0.0 })
+    OpNe => VNum(if a.cmp(b) != 0 { 1.0 } else { 0.0 })
+    _ => raise AwkError("bad binary operator")
+  }
+}
+
+///|
+fn Interp::resolve_lvalue(self : Interp, e : Expr) -> LValue raise AwkError {
+  match e {
+    EVar(name) => LVar(name)
+    EField(ix) => {
+      let v = self.eval(ix)
+      let idx = v.to_num().to_int64()
+      if idx < 0L {
+        raise AwkError("negative field index")
+      }
+      LField(idx.to_int())
+    }
+    EIndex(name, subs) => {
+      let key = self.subscript_key(subs)
+      LElem(name, key)
+    }
+    _ => raise AwkError("assignment to non-lvalue")
+  }
+}
+
+///|
+fn Interp::lvalue_get(self : Interp, lv : LValue) -> Value raise AwkError {
+  match lv {
+    LVar(name) => self.get_var(name)
+    LField(n) => self.get_field(n)
+    LElem(name, key) => {
+      let m = self.array_ref(name)
+      match m.get(key) {
+        Some(v) => v
+        None => VUninit
+      }
+    }
+  }
+}
+
+///|
+fn Interp::lvalue_set(
+  self : Interp,
+  lv : LValue,
+  v : Value,
+) -> Unit raise AwkError {
+  match lv {
+    LVar(name) => self.set_var(name, v)
+    LField(n) => self.set_field(n, v)
+    LElem(name, key) => {
+      let m = self.array_ref(name)
+      m.set(key, v)
+    }
+  }
+}
+
+///|
+fn clear_array(m : Map[String, Value]) -> Unit {
+  let keys : Array[String] = []
+  for k, _ in m {
+    keys.push(k)
+  }
+  let mut i = 0
+  while i < keys.length() {
+    m.remove(keys[i]) |> ignore
+    i = i + 1
+  }
+}
+
+///|
+fn Interp::exec_stmt(self : Interp, s : Stmt) -> Unit raise AwkError {
+  match s {
+    SExpr(e) => self.eval(e) |> ignore
+    SPrint(args, redir) => {
+      let ofmt = self.ofmt()
+      let ofs = self.get_global_str("OFS", " ")
+      let sb = StringBuilder()
+      if args.length() == 0 {
+        sb.write_string(self.get_field(0).to_str(ofmt))
+      }
+      let mut i = 0
+      while i < args.length() {
+        if i > 0 {
+          sb.write_string(ofs)
+        }
+        sb.write_string(self.eval(args[i]).to_str(ofmt))
+        i = i + 1
+      }
+      let ors = self.get_global_str("ORS", "\n")
+      self.output_redirected(redir, sb.to_string() + ors)
+    }
+    SPrintf(args, redir) => {
+      if args.length() == 0 {
+        raise AwkError("printf: no format string")
+      }
+      let fmt = self.eval(args[0]).to_str(self.convfmt())
+      let vals : Array[Value] = []
+      let mut i = 1
+      while i < args.length() {
+        vals.push(self.eval(args[i]))
+        i = i + 1
+      }
+      let text = format_values(fmt, vals, self.convfmt())
+      self.output_redirected(redir, text)
+    }
+    SIf(cond, then_s, else_s) =>
+      if self.eval(cond).is_true() {
+        self.exec_stmt(then_s)
+      } else if else_s is Some(alt) {
+        self.exec_stmt(alt)
+      }
+    SWhile(cond, body) => {
+      let mut running = true
+      while running && self.eval(cond).is_true() {
+        self.exec_stmt(body) catch {
+          BreakSignal => running = false
+          ContinueSignal => ()
+          e => raise e
+        }
+      }
+    }
+    SDoWhile(body, cond) => {
+      let mut running = true
+      while running {
+        self.exec_stmt(body) catch {
+          BreakSignal => running = false
+          ContinueSignal => ()
+          e => raise e
+        }
+        if running && !self.eval(cond).is_true() {
+          running = false
+        }
+      }
+    }
+    SFor(init, cond, step, body) => {
+      if init is Some(e) {
+        self.eval(e) |> ignore
+      }
+      let running = true
+      while running {
+        if cond is Some(c) {
+          if !self.eval(c).is_true() {
+            break
+          }
+        }
+        self.exec_stmt(body) catch {
+          BreakSignal => break
+          ContinueSignal => ()
+          e => raise e
+        }
+        if step is Some(st) {
+          self.eval(st) |> ignore
+        }
+      }
+    }
+    SForIn(var_name, arr_name, body) => {
+      let m = self.array_ref(arr_name)
+      let keys : Array[String] = []
+      for k, _ in m {
+        keys.push(k)
+      }
+      let mut i = 0
+      while i < keys.length() {
+        self.set_var(var_name, VStr(keys[i]))
+        self.exec_stmt(body) catch {
+          BreakSignal => break
+          ContinueSignal => ()
+          e => raise e
+        }
+        i = i + 1
+      }
+    }
+    SBlock(stmts) => self.exec_block(stmts)
+    SNext => raise NextSignal
+    SNextFile => raise NextFileSignal
+    SExit(code) => {
+      let c = match code {
+        Some(e) => self.eval(e).to_num().to_int64().to_int()
+        None => 0
+      }
+      raise ExitSignal(c)
+    }
+    SReturn(value) => {
+      let v = match value {
+        Some(e) => self.eval(e)
+        None => VUninit
+      }
+      raise ReturnSignal(v)
+    }
+    SBreak => raise BreakSignal
+    SContinue => raise ContinueSignal
+    SDelete(name, subs) =>
+      match subs {
+        None => clear_array(self.array_ref(name))
+        Some(indices) => {
+          let key = self.subscript_key(indices)
+          let m = self.array_ref(name)
+          m.remove(key) |> ignore
+        }
+      }
+    SEmpty => ()
+  }
+}
+
+///|
+fn Interp::exec_block(
+  self : Interp,
+  stmts : Array[Stmt],
+) -> Unit raise AwkError {
+  let mut i = 0
+  while i < stmts.length() {
+    self.exec_stmt(stmts[i])
+    i = i + 1
+  }
+}
+
+///|
+fn Interp::call(
+  self : Interp,
+  name : String,
+  args : Array[Expr],
+) -> Value raise AwkError {
+  match self.prog.funcs.get(name) {
+    Some(def) => self.call_function(def, args)
+    None => self.call_builtin(name, args)
+  }
+}
+
+///|
+fn Interp::call_function(
+  self : Interp,
+  def : FuncDef,
+  args : Array[Expr],
+) -> Value raise AwkError {
+  if self.frames.length() >= 1000 {
+    raise AwkError("function call stack exhausted")
+  }
+  let frame : Frame = {
+    scalars: Map([]),
+    array_refs: Map([]),
+    lazy_refs: Map([]),
+    params: Map([]),
+  }
+  let mut i = 0
+  while i < def.params.length() {
+    frame.params.set(def.params[i], true)
+    i = i + 1
+  }
+  i = 0
+  while i < def.params.length() {
+    let p = def.params[i]
+    if i < args.length() {
+      match args[i] {
+        EVar(name) =>
+          match self.known_array_name(name) {
+            Some(actual) => frame.array_refs.set(p, actual)
+            None =>
+              if self.has_scalar(name) {
+                frame.scalars.set(p, self.get_var(name))
+              } else {
+                match self.top_frame() {
+                  Some(f) =>
+                    if f.params.contains(name) {
+                      let hidden = "\u{1F}loc\{self.local_seq}\u{1F}\{name}"
+                      self.local_seq = self.local_seq + 1
+                      let m : Map[String, Value] = Map([])
+                      self.arrays.set(hidden, m)
+                      f.array_refs.set(name, hidden)
+                      frame.array_refs.set(p, hidden)
+                    } else {
+                      frame.lazy_refs.set(p, name)
+                    }
+                  None => frame.lazy_refs.set(p, name)
+                }
+              }
+          }
+        _ => frame.scalars.set(p, self.eval(args[i]))
+      }
+    }
+    i = i + 1
+  }
+  self.frames.push(frame)
+  let result = try {
+    self.exec_block(def.body)
+    VUninit
+  } catch {
+    ReturnSignal(v) => v
+    e => {
+      self.frames.pop() |> ignore
+      raise e
+    }
+  }
+  self.frames.pop() |> ignore
+  result
+}
+
+///|
+fn Interp::compile_regex(self : Interp, pat : String) -> Regex raise AwkError {
+  match self.regex_cache.get(pat) {
+    Some(r) => r
+    None => {
+      let r = Regex::compile(pat) catch {
+        RegexError(msg) => raise AwkError("invalid regular expression: \{msg}")
+      }
+      self.regex_cache.set(pat, r)
+      r
+    }
+  }
+}
+
+///|
+fn Interp::regex_of(self : Interp, e : Expr) -> Regex raise AwkError {
+  let pat = match e {
+    ERegex(src) => src
+    _ => self.eval(e).to_str(self.convfmt())
+  }
+  self.compile_regex(pat)
+}
+
+///|
+fn Interp::exec_getline(
+  self : Interp,
+  src : GetlineSource,
+  target : Expr?,
+) -> Value raise AwkError {
+  let rec = match src {
+    GMain => self.getline_main()
+    GFile(expr) => {
+      let name = self.eval(expr).to_str(self.convfmt())
+      self.getline_file(name)
+    }
+    GPipe(_) => raise AwkError("pipes are not supported yet")
+  }
+  match rec {
+    None => VNum(0.0)
+    Some(r) => {
+      match target {
+        None => self.set_record(r)
+        Some(t) => {
+          let lv = self.resolve_lvalue(t)
+          self.lvalue_set(lv, v_input(r))
+        }
+      }
+      VNum(1.0)
+    }
+  }
+}
+
+///|
+fn Interp::getline_main(self : Interp) -> String? raise AwkError {
+  if self.main_stream is None {
+    if !self.open_next_source() {
+      return None
+    }
+  }
+  let stream = match self.main_stream {
+    Some(s) => s
+    None => return None
+  }
+  match self.next_record(stream) {
+    Some(r) => {
+      self.bump_counter("NR")
+      self.bump_counter("FNR")
+      Some(r)
+    }
+    None => {
+      self.main_stream = None
+      None
+    }
+  }
+}
+
+///|
+fn Interp::getline_file(self : Interp, name : String) -> String? raise AwkError {
+  if !self.file_streams.contains(name) {
+    let content = read_disk_file(name)
+    let stream : InputStream = { chars: content.to_array(), offset: 0, }
+    self.file_streams.set(name, stream)
+  }
+  let stream = match self.file_streams.get(name) {
+    Some(s) => s
+    None => return None
+  }
+  self.next_record(stream)
+}
+
+///|
+fn read_disk_file(name : String) -> String raise AwkError {
+  @fs.read_file_to_string(name) catch {
+    @fs.IOError(msg) => raise AwkError("can't open file '\{name}': \{msg}")
+  }
+}
+
+///|
+fn Interp::bump_counter(self : Interp, name : String) -> Unit {
+  let cur = match self.globals.get(name) {
+    Some(v) => v.to_num()
+    None => 0.0
+  }
+  self.globals.set(name, VNum(cur + 1.0))
+}
+
+///|
+fn Interp::next_record(
+  self : Interp,
+  stream : InputStream,
+) -> String? raise AwkError {
+  let rs = self.get_global_str("RS", "\n")
+  next_record_of(stream.chars, stream, rs)
+}
+
+///|
+fn next_record_of(
+  chars : Array[Char],
+  stream : InputStream,
+  rs : String,
+) -> String? raise AwkError {
+  let n = chars.length()
+  if stream.offset >= n {
+    return None
+  }
+  let rs_chars = rs.to_array()
+  if rs_chars.length() == 0 {
+    let mut start = stream.offset
+    while start < n && chars[start] == '\n' {
+      start = start + 1
+    }
+    if start >= n {
+      stream.offset = n
+      return None
+    }
+    let mut end = start
+    let mut next = n
+    while end + 1 < n {
+      if chars[end] == '\n' && chars[end + 1] == '\n' {
+        next = end + 2
+        while next < n && chars[next] == '\n' {
+          next = next + 1
+        }
+        break
+      }
+      end = end + 1
+    }
+    stream.offset = next
+    Some(String::from_array(chars[start:end]))
+  } else if rs_chars.length() == 1 {
+    let sep = rs_chars[0]
+    let mut i = stream.offset
+    while i < n {
+      if chars[i] == sep {
+        let rec = String::from_array(chars[stream.offset:i])
+        stream.offset = i + 1
+        return Some(rec)
+      }
+      i = i + 1
+    }
+    let rec = String::from_array(chars[stream.offset:n])
+    stream.offset = n
+    Some(rec)
+  } else {
+    let text = String::from_array(chars)
+    let re = Regex::compile(rs) catch {
+      RegexError(msg) => raise AwkError("invalid RS: \{msg}")
+    }
+    match re.find_from(text, stream.offset) {
+      Some((s, e)) => {
+        let start = stream.offset
+        if e == s {
+          if s < n {
+            let rec = String::from_array(chars[start:s + 1])
+            stream.offset = s + 1
+            Some(rec)
+          } else {
+            Some(String::from_array(chars[start:s]))
+          }
+        } else {
+          stream.offset = e
+          Some(String::from_array(chars[start:s]))
+        }
+      }
+      None => {
+        let rec = String::from_array(chars[stream.offset:n])
+        stream.offset = n
+        Some(rec)
+      }
+    }
+  }
+}
+
+///|
+fn Interp::open_next_source(self : Interp) -> Bool raise AwkError {
+  let mut opened = false
+  let mut done = false
+  while !done {
+    let argc = self.get_var("ARGC").to_num().to_int64().to_int()
+    if self.arg_index < argc {
+      let idx = self.arg_index
+      self.arg_index = self.arg_index + 1
+      let key = idx.to_string()
+      let arg = match self.arrays.get("ARGV") {
+        Some(m) =>
+          match m.get(key) {
+            Some(v) => v.to_str(self.convfmt())
+            None => ""
+          }
+        None => ""
+      }
+      if arg == "" {
+        continue
+      }
+      match parse_assignment(arg) {
+        Some((name, value)) => {
+          self.set_var(name, v_input(value))
+          continue
+        }
+        None => {
+          let name = if arg == "-" { "-" } else { arg }
+          let content = if arg == "-" {
+            self.read_stdin()
+          } else {
+            read_disk_file(arg)
+          }
+          self.main_stream = Some({ chars: content.to_array(), offset: 0, })
+          self.globals.set("FILENAME", VStr(name))
+          self.globals.set("FNR", VNum(0.0))
+          opened = true
+          done = true
+        }
+      }
+    } else if !self.stdin_used {
+      self.stdin_used = true
+      let content = self.read_stdin()
+      self.main_stream = Some({ chars: content.to_array(), offset: 0, })
+      self.globals.set("FILENAME", VStr("-"))
+      self.globals.set("FNR", VNum(0.0))
+      opened = true
+      done = true
+    } else {
+      done = true
+    }
+  }
+  opened
+}
+
+///|
+fn Interp::read_stdin(self : Interp) -> String raise AwkError {
+  match self.stdin_override {
+    Some(s) => s
+    None =>
+      @fs.read_file_to_string("/dev/stdin") catch {
+        @fs.IOError(msg) => raise AwkError("can't read standard input: \{msg}")
+      }
+  }
+}
+
+///|
+fn parse_assignment(arg : String) -> (String, String)? {
+  let cs = arg.to_array()
+  let n = cs.length()
+  if n == 0 {
+    return None
+  }
+  let first = cs[0]
+  let ok_first = (first >= 'a' && first <= 'z') ||
+    (first >= 'A' && first <= 'Z') ||
+    first == '_'
+  if !ok_first {
+    return None
+  }
+  let mut i = 1
+  while i < n {
+    let c = cs[i]
+    if c == '=' {
+      if i == n {
+        return None
+      }
+      return Some(
+        (String::from_array(cs[0:i]), String::from_array(cs[i + 1:n])),
+      )
+    }
+    let ok = (c >= 'a' && c <= 'z') ||
+      (c >= 'A' && c <= 'Z') ||
+      (c >= '0' && c <= '9') ||
+      c == '_'
+    if !ok {
+      return None
+    }
+    i = i + 1
+  }
+  None
+}
+
+///|
+fn Interp::output_redirected(
+  self : Interp,
+  redir : Redirect?,
+  text : String,
+) -> Unit raise AwkError {
+  match redir {
+    None => self.out_buf.write_string(text)
+    Some(RFile(expr)) => {
+      let name = self.eval(expr).to_str(self.convfmt())
+      self.write_file_target(name, text, false)
+    }
+    Some(RAppend(expr)) => {
+      let name = self.eval(expr).to_str(self.convfmt())
+      self.write_file_target(name, text, true)
+    }
+    Some(RPipe(_)) => raise AwkError("output pipes are not supported yet")
+  }
+}
+
+///|
+fn Interp::write_file_target(
+  self : Interp,
+  name : String,
+  text : String,
+  append : Bool,
+) -> Unit {
+  match self.redirs.get(name) {
+    Some(buf) => buf.content.write_string(text)
+    None => {
+      let buf : RedirectBuf = { content: StringBuilder(), append, }
+      buf.content.write_string(text)
+      self.redirs.set(name, buf)
+    }
+  }
+}
+
+///|
+fn Interp::flush_redirect(self : Interp, name : String) -> Unit raise AwkError {
+  match self.redirs.get(name) {
+    None => ()
+    Some(buf) => {
+      let text = buf.content.to_string()
+      try {
+        if buf.append {
+          let existing = if @fs.path_exists(name) {
+            @fs.read_file_to_string(name)
+          } else {
+            ""
+          }
+          @fs.write_string_to_file(name, existing + text)
+        } else {
+          @fs.write_string_to_file(name, text)
+        }
+      } catch {
+        @fs.IOError(msg) => raise AwkError("can't write file '\{name}': \{msg}")
+      }
+      self.redirs.remove(name) |> ignore
+    }
+  }
+}
+
+///|
+fn Interp::flush_all(self : Interp) -> Unit raise AwkError {
+  let names : Array[String] = []
+  for k, _ in self.redirs {
+    names.push(k)
+  }
+  let mut i = 0
+  while i < names.length() {
+    self.flush_redirect(names[i])
+    i = i + 1
+  }
+}
+
+///|
+fn Interp::close_target(self : Interp, name : String) -> Int32 raise AwkError {
+  let mut known = false
+  if self.redirs.contains(name) {
+    self.flush_redirect(name)
+    known = true
+  }
+  if self.file_streams.contains(name) {
+    self.file_streams.remove(name) |> ignore
+    known = true
+  }
+  if known {
+    0
+  } else {
+    -1
+  }
+}
+
+///|
+fn Interp::run_rules(self : Interp) -> Unit raise AwkError {
+  let mut ri = 0
+  while ri < self.prog.rules.length() {
+    let rule = self.prog.rules[ri]
+    let mut matched = false
+    match rule.pattern {
+      PAlways => matched = true
+      PExpr(expr) => matched = self.eval(expr).is_true()
+      PRange(start, stop) => {
+        if self.range_active[ri] {
+          matched = true
+        } else if self.eval(start).is_true() {
+          self.range_active[ri] = true
+          matched = true
+        }
+        if matched && self.eval(stop).is_true() {
+          self.range_active[ri] = false
+        } else if matched {
+          self.range_active[ri] = true
+        }
+      }
+    }
+    if matched {
+      match rule.action {
+        None => {
+          self.ensure_record()
+          let ors = self.get_global_str("ORS", "\n")
+          self.out_buf.write_string(self.record)
+          self.out_buf.write_string(ors)
+        }
+        Some(stmts) => self.exec_block(stmts)
+      }
+    }
+    ri = ri + 1
+  }
+}
+
+///|
+fn Interp::main_loop(self : Interp) -> Unit raise AwkError {
+  let mut stop = false
+  while !stop {
+    if self.main_stream is None {
+      if !self.open_next_source() {
+        break
+      }
+    }
+    let stream = match self.main_stream {
+      Some(s) => s
+      None => break
+    }
+    match self.next_record(stream) {
+      None => self.main_stream = None
+      Some(rec) => {
+        self.set_record(rec)
+        self.bump_counter("NR")
+        self.bump_counter("FNR")
+        self.run_rules() catch {
+          NextSignal => ()
+          NextFileSignal => self.main_stream = None
+          ExitSignal(code) => {
+            self.exit_code = code
+            self.main_stream = None
+            stop = true
+          }
+          e => raise e
+        }
+      }
+    }
+  }
+}
+
+///|
+pub fn Interp::run(self : Interp) -> Unit raise AwkError {
+  let mut begin_exit = false
+  try {
+    for block in self.prog.begin {
+      self.exec_block(block)
+    }
+  } catch {
+    ExitSignal(code) => {
+      self.exit_code = code
+      begin_exit = true
+    }
+    NextSignal => raise AwkError("next is not allowed in BEGIN")
+    NextFileSignal => raise AwkError("nextfile is not allowed in BEGIN")
+    BreakSignal => raise AwkError("break outside of loop")
+    ContinueSignal => raise AwkError("continue outside of loop")
+    ReturnSignal(_) => raise AwkError("return outside of function")
+    e => raise e
+  }
+  if !begin_exit &&
+    (self.prog.rules.length() > 0 || self.prog.end_blocks.length() > 0) {
+    self.main_loop()
+  }
+  try {
+    for block in self.prog.end_blocks {
+      self.exec_block(block)
+    }
+  } catch {
+    ExitSignal(code) => self.exit_code = code
+    NextSignal => raise AwkError("next is not allowed in END")
+    NextFileSignal => raise AwkError("nextfile is not allowed in END")
+    BreakSignal => raise AwkError("break outside of loop")
+    ContinueSignal => raise AwkError("continue outside of loop")
+    ReturnSignal(_) => raise AwkError("return outside of function")
+    e => raise e
+  }
+  self.flush_all()
+}
+
+///|
+/// Convenience entry point for embedding: Runs `program_text` over `input`
+/// and returns what the program printed to standard output.
+pub fn interpret(
+  program_text : String,
+  input : String,
+) -> String raise AwkError {
+  let prog = parse_program(program_text) catch {
+    ParseError(msg) => raise AwkError(msg)
+  }
+  let it = Interp::new(prog, [])
+  it.set_stdin(input)
+  it.run()
+  it.output()
+}

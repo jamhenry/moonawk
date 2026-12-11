@@ -1,0 +1,306 @@
+///|
+fn run_awk(prog : String, input : String) -> String {
+  interpret(prog, input) catch {
+    AwkError(msg) => "ERR: \{msg}"
+    _ => "ERR: signal"
+  }
+}
+
+///|
+test "begin print" {
+  inspect(run_awk("BEGIN { print \"hello\" }", ""), content="hello\n")
+}
+
+///|
+test "arithmetic" {
+  inspect(run_awk("BEGIN { x = 1 + 2 * 3; print x }", ""), content="7\n")
+  inspect(run_awk("BEGIN { print 7 / 2, 2 ^ 10 }", ""), content="3.5 1024\n")
+  inspect(
+    run_awk("BEGIN { print (1 < 2), (2 <= 2), (3 > 4) }", ""),
+    content="1 1 0\n",
+  )
+}
+
+///|
+test "print separator" {
+  inspect(run_awk("BEGIN { OFS=\"-\"; print 1, 2, 3 }", ""), content="1-2-3\n")
+  inspect(run_awk("BEGIN { ORS=\"|\"; print \"a\" }", ""), content="a|")
+}
+
+///|
+test "fields" {
+  inspect(run_awk("{ print $2 }", "a b c\n"), content="b\n")
+  inspect(run_awk("{ print NF }", "a b c\n"), content="3\n")
+  inspect(run_awk("{ print $0 }", "hello world\n"), content="hello world\n")
+  inspect(
+    run_awk("{ $2 = \"X\"; print; print NF }", "a b c\n"),
+    content="a X c\n3\n",
+  )
+  inspect(
+    run_awk("BEGIN { OFS=\"-\" } { $4 = \"d\"; print }", "a b c\n"),
+    content="a-b-c-d\n",
+  )
+}
+
+///|
+test "field beyond nf" {
+  inspect(run_awk("{ print \"[\" $5 \"]\" }", "a b\n"), content="[]\n")
+}
+
+///|
+test "fs" {
+  inspect(run_awk("BEGIN { FS=\":\" } { print $2 }", "a:b:c\n"), content="b\n")
+  inspect(run_awk("BEGIN { FS=\"\" } { print $2 }", "abc\n"), content="b\n")
+  inspect(run_awk("{ print $1 }", "  a  b\n"), content="a\n")
+}
+
+///|
+test "nf assignment" {
+  inspect(
+    run_awk("BEGIN { OFS=\",\" } { NF=2; print }", "a b c d\n"),
+    content="a,b\n",
+  )
+}
+
+///|
+test "regex rule" {
+  inspect(
+    run_awk("$0 ~ /b+/ { print NR }", "abc\nxyz\nbbb\n"),
+    content="1\n3\n",
+  )
+  inspect(run_awk("/xy/ { print \"hit\" }", "abc\nxyz\n"), content="hit\n")
+  inspect(run_awk("$1 !~ /^a/ { print $1 }", "abc\nbcd\n"), content="bcd\n")
+}
+
+///|
+test "sub and gsub" {
+  inspect(
+    run_awk("{ gsub(/a/, \"X\"); print }", "banana\n"),
+    content="bXnXnX\n",
+  )
+  inspect(run_awk("{ sub(/b/, \"B\"); print }", "bob\n"), content="Bob\n")
+  inspect(
+    run_awk("BEGIN { s=\"abc\"; n=gsub(/x/, \"y\", s); print n, s }", ""),
+    content="0 abc\n",
+  )
+}
+
+///|
+test "split" {
+  inspect(
+    run_awk("BEGIN { n = split(\"a:b:c\", arr, \":\"); print n, arr[2] }", ""),
+    content="3 b\n",
+  )
+  inspect(
+    run_awk("BEGIN { n = split(\"  a  b \", arr); print n }", ""),
+    content="2\n",
+  )
+}
+
+///|
+test "match and rstart" {
+  inspect(
+    run_awk("BEGIN { match(\"foobar\", /o+/); print RSTART, RLENGTH }", ""),
+    content="2 2\n",
+  )
+  inspect(
+    run_awk("BEGIN { match(\"abc\", /z/); print RSTART, RLENGTH }", ""),
+    content="0 -1\n",
+  )
+}
+
+///|
+test "functions" {
+  inspect(
+    run_awk("function f(x) { return x * 2 } BEGIN { print f(21) }", ""),
+    content="42\n",
+  )
+  inspect(
+    run_awk("function add(a, b) { return a + b } BEGIN { print add(2, 3) }", ""),
+    content="5\n",
+  )
+}
+
+///|
+test "function array by reference" {
+  inspect(
+    run_awk(
+      "function fill(a) { a[\"k\"] = 9 } BEGIN { fill(arr); print arr[\"k\"] }",
+      "",
+    ),
+    content="9\n",
+  )
+}
+
+///|
+test "arrays" {
+  inspect(
+    run_awk("BEGIN { a[\"x\"]=1; a[\"y\"]=2; print length(a) }", ""),
+    content="2\n",
+  )
+  inspect(
+    run_awk(
+      "BEGIN { a[1]=1; a[2]=2; s=0; for (k in a) s += a[k]; print s }", "",
+    ),
+    content="3\n",
+  )
+  inspect(
+    run_awk("BEGIN { a[1]=1; delete a[1]; print length(a) }", ""),
+    content="0\n",
+  )
+  inspect(
+    run_awk("BEGIN { a[1]=1; a[2]=2; delete a; print length(a) }", ""),
+    content="0\n",
+  )
+}
+
+///|
+test "printf" {
+  inspect(
+    run_awk("BEGIN { printf \"%05.1f|%s|%d\\n\", 3.14159, \"ab\", 7 }", ""),
+    content="003.1|ab|7\n",
+  )
+  inspect(
+    run_awk("BEGIN { printf \"%c%c\\n\", 65, \"xyz\" }", ""),
+    content="Ax\n",
+  )
+}
+
+///|
+test "control flow" {
+  inspect(run_awk("{ if (NR == 1) next; print }", "a\nb\n"), content="b\n")
+  inspect(
+    run_awk("BEGIN { for (i = 0; i < 3; i++) print i }", ""),
+    content="0\n1\n2\n",
+  )
+  inspect(
+    run_awk("BEGIN { i = 0; while (i < 2) { print i; i++ } }", ""),
+    content="0\n1\n",
+  )
+  inspect(
+    run_awk("BEGIN { i = 0; do { print i; i++ } while (i < 2) }", ""),
+    content="0\n1\n",
+  )
+  inspect(
+    run_awk(
+      "BEGIN { for (i = 0; i < 5; i++) { if (i == 2) break; print i } }", "",
+    ),
+    content="0\n1\n",
+  )
+}
+
+///|
+test "ternary and concat" {
+  inspect(
+    run_awk("BEGIN { print (1 ? \"yes\" : \"no\") }", ""),
+    content="yes\n",
+  )
+  inspect(run_awk("BEGIN { print \"a\" \"b\" 1 + 2 }", ""), content="ab3\n")
+}
+
+///|
+test "strnum comparison" {
+  inspect(
+    run_awk("{ if ($1 < $2) print \"lt\"; else print \"ge\" }", "10 9\n"),
+    content="ge\n",
+  )
+  inspect(run_awk("{ if ($1 == 10) print \"eq\" }", "10.0\n"), content="eq\n")
+}
+
+///|
+test "uninitialized" {
+  inspect(run_awk("BEGIN { print x + 0 }", ""), content="0\n")
+  inspect(run_awk("BEGIN { print length(x) }", ""), content="0\n")
+  inspect(run_awk("BEGIN { print (x == 0), (x == \"\") }", ""), content="1 1\n")
+}
+
+///|
+test "record separator" {
+  inspect(
+    run_awk("BEGIN { RS=\";\" } { print NR \":\" $0 }", "a;b;c"),
+    content="1:a\n2:b\n3:c\n",
+  )
+  inspect(
+    run_awk("BEGIN { RS=\"\" } { print NR \":\" $0 }", "\n\na\nb\n\n\nc\n"),
+    content="1:a\nb\n2:c\n",
+  )
+}
+
+///|
+test "end block" {
+  inspect(run_awk("{ s += $1 } END { print s }", "1\n2\n3\n"), content="6\n")
+}
+
+///|
+test "range pattern" {
+  inspect(
+    run_awk("/start/, /stop/ { print }", "x\nstart\na\nstop\ny\n"),
+    content="start\na\nstop\n",
+  )
+}
+
+///|
+test "increment operators" {
+  inspect(
+    run_awk("BEGIN { x = 5; print x++, x, ++x, x--, --x }", ""),
+    content="5 6 7 7 5\n",
+  )
+}
+
+///|
+test "compound assignment" {
+  inspect(
+    run_awk(
+      "BEGIN { x = 10; x += 5; x -= 3; x *= 2; x /= 4; x %= 3; print x }", "",
+    ),
+    content="0\n",
+  )
+}
+
+///|
+test "exit code" {
+  inspect(run_awk("BEGIN { exit 3 }", ""), content="")
+}
+
+///|
+test "sprintf and misc" {
+  inspect(
+    run_awk("BEGIN { s = sprintf(\"%03d\", 7); print s }", ""),
+    content="007\n",
+  )
+  inspect(
+    run_awk("BEGIN { print substr(\"hello\", 2, 3) }", ""),
+    content="ell\n",
+  )
+  inspect(
+    run_awk("BEGIN { print index(\"hello\", \"ll\") }", ""),
+    content="3\n",
+  )
+  inspect(
+    run_awk("BEGIN { print toupper(\"aBc\") \" \" tolower(\"aBc\") }", ""),
+    content="ABC abc\n",
+  )
+}
+
+///|
+test "math builtins" {
+  inspect(run_awk("BEGIN { print int(3.9), int(-3.9) }", ""), content="3 -3\n")
+  inspect(run_awk("BEGIN { print sqrt(16) }", ""), content="4\n")
+  inspect(run_awk("BEGIN { print exp(0), log(1) }", ""), content="1 0\n")
+}
+
+///|
+test "errors" {
+  inspect(
+    run_awk("BEGIN { x[1] = 1; print x + 1 }", "")[:3].to_owned(),
+    content="ERR",
+  )
+}
+
+///|
+test "assignment to string var then array" {
+  inspect(
+    run_awk("BEGIN { x = 5; x[1] = 1 }", "")[:3].to_owned(),
+    content="ERR",
+  )
+}

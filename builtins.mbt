@@ -1,0 +1,427 @@
+///|
+/// Built-in function implementations.
+fn Interp::arg_num(
+  self : Interp,
+  args : Array[Expr],
+  i : Int32,
+) -> Double raise AwkError {
+  if i < args.length() {
+    self.eval(args[i]).to_num()
+  } else {
+    0.0
+  }
+}
+
+///|
+fn Interp::arg_str(
+  self : Interp,
+  args : Array[Expr],
+  i : Int32,
+) -> String raise AwkError {
+  if i < args.length() {
+    self.eval(args[i]).to_str(self.convfmt())
+  } else {
+    ""
+  }
+}
+
+///|
+fn Interp::split_fields(
+  self : Interp,
+  text : String,
+  sep : String,
+) -> Array[String] raise AwkError {
+  let out : Array[String] = []
+  let chars = text.to_array()
+  let n = chars.length()
+  if n == 0 {
+    return out
+  }
+  if sep == " " {
+    let mut i = 0
+    while i < n {
+      while i < n && value_is_space(chars[i]) {
+        i = i + 1
+      }
+      if i >= n {
+        break
+      }
+      let start = i
+      while i < n && !value_is_space(chars[i]) {
+        i = i + 1
+      }
+      out.push(String::from_array(chars[start:i]))
+    }
+    return out
+  }
+  let sep_chars = sep.to_array()
+  if sep_chars.length() == 0 {
+    let mut i = 0
+    while i < n {
+      out.push(String::from_array(chars[i:i + 1]))
+      i = i + 1
+    }
+    return out
+  }
+  if sep_chars.length() == 1 {
+    let c = sep_chars[0]
+    let mut start = 0
+    let mut i = 0
+    while i < n {
+      if chars[i] == c {
+        out.push(String::from_array(chars[start:i]))
+        start = i + 1
+      }
+      i = i + 1
+    }
+    out.push(String::from_array(chars[start:n]))
+    return out
+  }
+  let re = self.compile_regex(sep)
+  let mut pos = 0
+  while pos <= n {
+    match re.find_from(text, pos) {
+      None => {
+        out.push(String::from_array(chars[pos:n]))
+        pos = n + 1
+      }
+      Some((s, e)) =>
+        if e == s {
+          if s < n {
+            out.push(String::from_array(chars[s:s + 1]))
+            pos = s + 1
+          } else {
+            out.push("")
+            pos = n + 1
+          }
+        } else {
+          out.push(String::from_array(chars[pos:s]))
+          pos = e
+        }
+    }
+  }
+  out
+}
+
+///|
+fn Interp::call_builtin(
+  self : Interp,
+  name : String,
+  args : Array[Expr],
+) -> Value raise AwkError {
+  match name {
+    "length" => self.builtin_length(args)
+    "substr" => self.builtin_substr(args)
+    "index" => self.builtin_index(args)
+    "split" => self.builtin_split(args)
+    "sub" => self.builtin_sub(args, false)
+    "gsub" => self.builtin_sub(args, true)
+    "match" => self.builtin_match(args)
+    "sprintf" => {
+      let fmt = self.arg_str(args, 0)
+      let vals : Array[Value] = []
+      let mut i = 1
+      while i < args.length() {
+        vals.push(self.eval(args[i]))
+        i = i + 1
+      }
+      VStr(format_values(fmt, vals, self.convfmt()))
+    }
+    "sin" => VNum(@math.sin(self.arg_num(args, 0)))
+    "cos" => VNum(@math.cos(self.arg_num(args, 0)))
+    "atan2" => VNum(@math.atan2(self.arg_num(args, 0), self.arg_num(args, 1)))
+    "exp" => VNum(@math.exp(self.arg_num(args, 0)))
+    "log" => VNum(@math.ln(self.arg_num(args, 0)))
+    "sqrt" => VNum(self.arg_num(args, 0).sqrt())
+    "int" => VNum(self.arg_num(args, 0).trunc())
+    "rand" => VNum(self.next_rand())
+    "srand" => VNum(self.set_seed(args))
+    "tolower" => VStr(case_convert(self.arg_str(args, 0), false))
+    "toupper" => VStr(case_convert(self.arg_str(args, 0), true))
+    "system" => raise AwkError("system() is not supported yet")
+    "close" => {
+      let target = self.arg_str(args, 0)
+      VNum(self.close_target(target).to_double())
+    }
+    "fflush" => {
+      if args.length() > 0 {
+        let target = self.arg_str(args, 0)
+        if target == "" {
+          self.flush_all()
+        } else {
+          self.flush_redirect(target)
+        }
+      } else {
+        self.flush_all()
+      }
+      VNum(0.0)
+    }
+    _ => raise AwkError("call to undefined function '\{name}'")
+  }
+}
+
+///|
+fn Interp::builtin_length(
+  self : Interp,
+  args : Array[Expr],
+) -> Value raise AwkError {
+  if args.length() == 0 {
+    self.ensure_record()
+    return VNum(self.record.to_array().length().to_double())
+  }
+  match args[0] {
+    EVar(name) =>
+      match self.known_array_name(name) {
+        Some(_) => {
+          let m = self.array_ref(name)
+          let mut count = 0
+          for _, _ in m {
+            count = count + 1
+          }
+          VNum(count.to_double())
+        }
+        None => VNum(self.arg_str(args, 0).to_array().length().to_double())
+      }
+    _ => VNum(self.arg_str(args, 0).to_array().length().to_double())
+  }
+}
+
+///|
+fn Interp::builtin_substr(
+  self : Interp,
+  args : Array[Expr],
+) -> Value raise AwkError {
+  let s = self.arg_str(args, 0)
+  let start = self.arg_num(args, 1).to_int64().to_double()
+  let end = if args.length() >= 3 {
+    start + self.arg_num(args, 2).to_int64().to_double()
+  } else {
+    1.0e300
+  }
+  let chars = s.to_array()
+  let sb = StringBuilder()
+  let mut i = 0
+  while i < chars.length() {
+    let pos = (i + 1).to_double()
+    if pos >= start && pos < end {
+      sb.write_char(chars[i])
+    }
+    i = i + 1
+  }
+  VStr(sb.to_string())
+}
+
+///|
+fn Interp::builtin_index(
+  self : Interp,
+  args : Array[Expr],
+) -> Value raise AwkError {
+  let s = self.arg_str(args, 0).to_array()
+  let t = self.arg_str(args, 1).to_array()
+  if t.length() == 0 {
+    return VNum(1.0)
+  }
+  let mut i = 0
+  while i + t.length() <= s.length() {
+    let mut j = 0
+    let mut ok = true
+    while j < t.length() {
+      if s[i + j] != t[j] {
+        ok = false
+        break
+      }
+      j = j + 1
+    }
+    if ok {
+      return VNum((i + 1).to_double())
+    }
+    i = i + 1
+  }
+  VNum(0.0)
+}
+
+///|
+fn Interp::builtin_split(
+  self : Interp,
+  args : Array[Expr],
+) -> Value raise AwkError {
+  if args.length() < 2 {
+    raise AwkError("split needs at least two arguments")
+  }
+  let text = self.arg_str(args, 0)
+  let dest = match args[1] {
+    EVar(name) => name
+    _ => raise AwkError("split: second argument must be an array")
+  }
+  let sep = if args.length() >= 3 {
+    match args[2] {
+      ERegex(src) => src
+      _ => self.arg_str(args, 2)
+    }
+  } else {
+    self.get_global_str("FS", " ")
+  }
+  let pieces = self.split_fields(text, sep)
+  let m = self.array_ref(dest)
+  clear_array(m)
+  let mut i = 0
+  while i < pieces.length() {
+    m.set((i + 1).to_string(), v_input(pieces[i]))
+    i = i + 1
+  }
+  VNum(pieces.length().to_double())
+}
+
+///|
+fn expand_replacement(repl : String, matched : String) -> String {
+  let cs = repl.to_array()
+  let sb = StringBuilder()
+  let mut i = 0
+  while i < cs.length() {
+    let c = cs[i]
+    if c == '\\' && i + 1 < cs.length() {
+      let nxt = cs[i + 1]
+      if nxt == '&' {
+        sb.write_char('&')
+      } else if nxt == '\\' {
+        sb.write_char('\\')
+      } else {
+        sb.write_char('\\')
+        sb.write_char(nxt)
+      }
+      i = i + 2
+    } else if c == '&' {
+      sb.write_string(matched)
+      i = i + 1
+    } else {
+      sb.write_char(c)
+      i = i + 1
+    }
+  }
+  sb.to_string()
+}
+
+///|
+fn substitute(
+  text : String,
+  re : Regex,
+  repl : String,
+  global : Bool,
+) -> (String, Int32) {
+  let chars = text.to_array()
+  let n = chars.length()
+  let sb = StringBuilder()
+  let mut pos = 0
+  let mut count = 0
+  let mut running = true
+  while running && pos <= n {
+    match re.find_from(text, pos) {
+      None => {
+        sb.write_string(String::from_array(chars[pos:n]))
+        running = false
+      }
+      Some((s, e)) => {
+        sb.write_string(String::from_array(chars[pos:s]))
+        let matched = String::from_array(chars[s:e])
+        sb.write_string(expand_replacement(repl, matched))
+        count = count + 1
+        if !global {
+          sb.write_string(String::from_array(chars[e:n]))
+          running = false
+        } else if e == s {
+          if s < n {
+            sb.write_char(chars[s])
+            pos = s + 1
+          } else {
+            running = false
+          }
+        } else {
+          pos = e
+        }
+      }
+    }
+  }
+  (sb.to_string(), count)
+}
+
+///|
+fn Interp::builtin_sub(
+  self : Interp,
+  args : Array[Expr],
+  global : Bool,
+) -> Value raise AwkError {
+  let re = self.regex_of(args[0])
+  let repl = self.arg_str(args, 1)
+  let target : Expr = if args.length() >= 3 {
+    args[2]
+  } else {
+    EField(ENum(0.0))
+  }
+  let lv = self.resolve_lvalue(target)
+  let text = self.lvalue_get(lv).to_str(self.convfmt())
+  let (new_text, count) = substitute(text, re, repl, global)
+  if count > 0 {
+    self.lvalue_set(lv, VStr(new_text))
+  }
+  VNum(count.to_double())
+}
+
+///|
+fn Interp::builtin_match(
+  self : Interp,
+  args : Array[Expr],
+) -> Value raise AwkError {
+  let text = self.arg_str(args, 0)
+  let re = self.regex_of(args[1])
+  match re.find(text) {
+    Some((s, e)) => {
+      self.globals.set("RSTART", VNum((s + 1).to_double()))
+      self.globals.set("RLENGTH", VNum((e - s).to_double()))
+      VNum((s + 1).to_double())
+    }
+    None => {
+      self.globals.set("RSTART", VNum(0.0))
+      self.globals.set("RLENGTH", VNum(-1.0))
+      VNum(0.0)
+    }
+  }
+}
+
+///|
+fn Interp::next_rand(self : Interp) -> Double {
+  let mut x = self.rng_state
+  x = x ^ (x << 13)
+  x = x ^ (x >> 7)
+  x = x ^ (x << 17)
+  self.rng_state = x
+  (x >> 11).to_double() / 9007199254740992.0
+}
+
+///|
+fn Interp::set_seed(self : Interp, args : Array[Expr]) -> Double raise AwkError {
+  let prev = self.rand_seed
+  let seed = if args.length() > 0 { self.eval(args[0]).to_num() } else { 1.0 }
+  self.rand_seed = seed
+  let bits = seed.to_int64().reinterpret_as_uint64()
+  self.rng_state = if bits == 0UL { 0x9E3779B97F4A7C15UL } else { bits | 1UL }
+  prev
+}
+
+///|
+fn case_convert(s : String, upper : Bool) -> String {
+  let chars = s.to_array()
+  let sb = StringBuilder()
+  let mut i = 0
+  while i < chars.length() {
+    let c = chars[i]
+    if upper && c >= 'a' && c <= 'z' {
+      sb.write_char((c.to_int() - 32).unsafe_to_char())
+    } else if !upper && c >= 'A' && c <= 'Z' {
+      sb.write_char((c.to_int() + 32).unsafe_to_char())
+    } else {
+      sb.write_char(c)
+    }
+    i = i + 1
+  }
+  sb.to_string()
+}

@@ -12,6 +12,8 @@ pub fn format_number(Double, String) -> String
 
 pub fn format_values(String, Array[Value], String) -> String
 
+pub fn interpret(String, String) -> String raise AwkError
+
 pub fn looks_numeric(String) -> Bool
 
 pub fn parse_num_prefix(String) -> Double
@@ -33,6 +35,16 @@ pub fn write_expr(Expr, StringBuilder) -> Unit
 pub fn write_stmt(Stmt, StringBuilder) -> Unit
 
 // Errors
+pub(all) suberror AwkError {
+  AwkError(String)
+  ExitSignal(Int32)
+  NextSignal
+  NextFileSignal
+  BreakSignal
+  ContinueSignal
+  ReturnSignal(Value)
+}
+
 pub(all) suberror ParseError {
   ParseError(String)
 }
@@ -105,6 +117,18 @@ pub(all) enum GetlineSource {
   GFile(Expr)
   GPipe(Expr)
 }
+
+pub struct Interp {
+  // private fields
+}
+pub fn Interp::convfmt(Self) -> String
+pub fn Interp::exit_code(Self) -> Int32
+pub fn Interp::new(Program, Array[String]) -> Self
+pub fn Interp::ofmt(Self) -> String
+pub fn Interp::output(Self) -> String
+pub fn Interp::run(Self) -> Unit raise AwkError
+pub fn Interp::set_stdin(Self, String) -> Unit
+pub fn Interp::subsep(Self) -> String
 
 pub struct Lexer {
   chars : Array[Char]
