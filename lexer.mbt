@@ -214,6 +214,23 @@ pub fn Lexer::scan(self : Lexer) -> Token {
     }
     '$' => {
       self.pos = self.pos + 1
+      let mut p = self.pos
+      while p < self.chars.length() &&
+            (
+              self.chars[p] == ' ' ||
+              self.chars[p] == '\t' ||
+              self.chars[p] == '\r'
+            ) {
+        p = p + 1
+      }
+      if p >= self.chars.length() {
+        return self.emit(
+          Invalid("unexpected end of input after $"),
+          start,
+          line,
+          line_start,
+        )
+      }
       self.emit(Dollar, start, line, line_start)
     }
     '+' => {
@@ -549,7 +566,7 @@ fn Lexer::scan_string(
       buf.write_char(c)
     }
   }
-  self.emit(Invalid("unterminated string"), start, line, line_start)
+  self.emit(Invalid("non-terminated string"), start, line, line_start)
 }
 
 ///|
@@ -571,7 +588,12 @@ fn Lexer::scan_regex(
       self.line = self.line + 1
       self.line_start = self.pos + 1
       self.pos = self.pos + 1
-      return self.emit(Invalid("newline in regex"), start, line, line_start)
+      return self.emit(
+        Invalid("newline in regular expression"),
+        start,
+        line,
+        line_start,
+      )
     }
     self.pos = self.pos + 1
     if c == '\\' {
@@ -589,38 +611,14 @@ fn Lexer::scan_regex(
         buf.write_char('\\')
         buf.write_char(esc)
       }
-    } else if c == '[' {
-      buf.write_char('[')
-      if !self.at_end() && self.chars[self.pos] == '^' {
-        buf.write_char('^')
-        self.pos = self.pos + 1
-      }
-      if !self.at_end() && self.chars[self.pos] == ']' {
-        buf.write_char(']')
-        self.pos = self.pos + 1
-      }
-      while !self.at_end() && self.chars[self.pos] != ']' {
-        let b = self.chars[self.pos]
-        if b == '\n' {
-          self.line = self.line + 1
-          self.line_start = self.pos + 1
-          self.pos = self.pos + 1
-          return self.emit(Invalid("newline in regex"), start, line, line_start)
-        }
-        buf.write_char(b)
-        self.pos = self.pos + 1
-        if b == '\\' && !self.at_end() {
-          buf.write_char(self.chars[self.pos])
-          self.pos = self.pos + 1
-        }
-      }
-      if !self.at_end() && self.chars[self.pos] == ']' {
-        buf.write_char(']')
-        self.pos = self.pos + 1
-      }
     } else {
       buf.write_char(c)
     }
   }
-  self.emit(Invalid("unterminated regex"), start, line, line_start)
+  self.emit(
+    Invalid("non-terminated regular expression"),
+    start,
+    line,
+    line_start,
+  )
 }

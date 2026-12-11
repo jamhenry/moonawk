@@ -147,37 +147,110 @@ fn write_stdout(text : String) -> Unit {
 }
 
 ///|
-fn find_line_number(msg : String) -> Int32? {
-  let needle = "line ".to_array()
-  let cs = msg.to_array()
+/// Source text of 1-based line `n`, for the " context is" block.
+fn source_line(text : String, n : Int32) -> String? {
+  let mut line = 1
+  let mut start = 0
+  let cs = text.to_array()
+  let len = cs.length()
   let mut i = 0
-  let n = cs.length()
-  while i + needle.length() <= n {
-    let mut k = 0
-    let mut hit = true
-    while k < needle.length() {
-      if cs[i + k] != needle[k] {
-        hit = false
-        break
+  while i <= len {
+    if i == len || cs[i] == '\n' {
+      if line == n {
+        let mut end = i
+        if end > start && cs[end - 1] == '\r' {
+          end = end - 1
+        }
+        return Some(String::from_array(cs[start:end]))
       }
-      k = k + 1
-    }
-    if hit {
-      let mut j = i + needle.length()
-      let mut value = 0
-      let mut digits = 0
-      while j < n && cs[j] >= '0' && cs[j] <= '9' {
-        value = value * 10 + (cs[j].to_int() - '0'.to_int())
-        digits = digits + 1
-        j = j + 1
-      }
-      if digits > 0 {
-        return Some(value)
-      }
+      line = line + 1
+      start = i + 1
     }
     i = i + 1
   }
   None
+}
+
+///|
+/// Splits "line N: detail" into its parts; detail falls back to the whole
+/// message when the prefix is missing.
+fn split_parse_message(msg : String) -> (Int32?, String) {
+  let cs = msg.to_array()
+  let prefix = "line ".to_array()
+  if cs.length() <= prefix.length() {
+    return (None, msg)
+  }
+  let mut k = 0
+  while k < prefix.length() {
+    if cs[k] != prefix[k] {
+      return (None, msg)
+    }
+    k = k + 1
+  }
+  let mut j = k
+  let mut value = 0
+  let mut digits = 0
+  while j < cs.length() && cs[j] >= '0' && cs[j] <= '9' {
+    value = value * 10 + (cs[j].to_int() - '0'.to_int())
+    digits = digits + 1
+    j = j + 1
+  }
+  if digits == 0 || j + 1 >= cs.length() || cs[j] != ':' || cs[j + 1] != ' ' {
+    return (None, msg)
+  }
+  (Some(value), String::from_array(cs[j + 2:]))
+}
+
+///|
+fn report_parse_error(
+  msg : String,
+  prog_text : String,
+  file_starts : Array[(String, Int32)],
+) -> Unit {
+  let (line, detail) = split_parse_message(msg)
+  let mut mapped_name : String? = None
+  match line {
+    Some(n) =>
+      if file_starts.length() > 1 {
+        let mut k = 0
+        while k < file_starts.length() {
+          let (name, start) = file_starts[k]
+          let end = if k + 1 < file_starts.length() {
+            file_starts[k + 1].1
+          } else {
+            2147483647
+          }
+          if n >= start && n < end {
+            mapped_name = Some(name)
+            break
+          }
+          k = k + 1
+        }
+      }
+    None => ()
+  }
+  match line {
+    Some(n) =>
+      match mapped_name {
+        Some(name) =>
+          eprintln(
+            "moonawk: syntax error at source line \{n} in file \{name}: \{detail}",
+          )
+        None => eprintln("moonawk: syntax error at source line \{n}: \{detail}")
+      }
+    None => eprintln("moonawk: syntax error: \{detail}")
+  }
+  match line {
+    Some(n) =>
+      match source_line(prog_text, n) {
+        Some(text) => {
+          eprintln(" context is")
+          eprintln("	\{text}")
+        }
+        None => ()
+      }
+    None => ()
+  }
 }
 
 ///|
@@ -191,32 +264,7 @@ fn run_awk(
 ) -> Unit {
   let prog = @lib.parse_program(prog_text) catch {
     @lib.ParseError(msg) => {
-      let mut reported = false
-      if file_starts.length() > 1 {
-        match find_line_number(msg) {
-          Some(line) => {
-            let mut k = 0
-            while k < file_starts.length() {
-              let (name, start) = file_starts[k]
-              let end = if k + 1 < file_starts.length() {
-                file_starts[k + 1].1
-              } else {
-                2147483647
-              }
-              if line >= start && line < end {
-                eprintln("moonawk: syntax error in file \{name}: \{msg}")
-                reported = true
-                break
-              }
-              k = k + 1
-            }
-          }
-          None => ()
-        }
-      }
-      if !reported {
-        eprintln("moonawk: syntax error: \{msg}")
-      }
+      report_parse_error(msg, prog_text, file_starts)
       @env.exit(2)
     }
   }

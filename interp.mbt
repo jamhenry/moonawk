@@ -238,6 +238,23 @@ fn Interp::known_array_name(self : Interp, name : String) -> String? {
 }
 
 ///|
+/// Hidden function-local arrays carry a "\u{1F}loc<seq>\u{1F}" prefix;
+/// diagnostics should name the variable the program actually used.
+fn array_display_name(name : String) -> String {
+  let cs = name.to_array()
+  if cs.length() > 0 && cs[0] == '\u{1F}' {
+    let mut i = 1
+    while i < cs.length() && cs[i] != '\u{1F}' {
+      i = i + 1
+    }
+    if i < cs.length() {
+      return String::from_array(cs[i + 1:])
+    }
+  }
+  name
+}
+
+///|
 fn Interp::has_scalar(self : Interp, name : String) -> Bool {
   let local_hit = match self.top_frame() {
     Some(f) =>
@@ -257,13 +274,19 @@ fn Interp::get_var(self : Interp, name : String) -> Value raise AwkError {
         Some(v) => return v
         None => ()
       }
-      if f.array_refs.contains(name) {
-        raise AwkError("can't read value of array '\{name}'")
+      match f.array_refs.get(name) {
+        Some(actual) =>
+          raise AwkError(
+            "can't read value of \{array_display_name(actual)}; it's an array name.",
+          )
+        None => ()
       }
       match f.lazy_refs.get(name) {
         Some(target) => {
           if self.arrays.contains(target) {
-            raise AwkError("can't read value of array '\{name}'")
+            raise AwkError(
+              "can't read value of \{array_display_name(target)}; it's an array name.",
+            )
           }
           let v = match self.globals.get(target) {
             Some(x) => x
@@ -285,7 +308,7 @@ fn Interp::get_var(self : Interp, name : String) -> Value raise AwkError {
     return VNum(self.field_count().to_double())
   }
   if self.arrays.contains(name) {
-    raise AwkError("can't read value of array '\{name}'")
+    raise AwkError("can't read value of \{name}; it's an array name.")
   }
   match self.globals.get(name) {
     Some(v) => v
@@ -305,8 +328,12 @@ fn Interp::set_var(
         f.scalars.set(name, v)
         return
       }
-      if f.array_refs.contains(name) {
-        raise AwkError("can't assign to array '\{name}'")
+      match f.array_refs.get(name) {
+        Some(actual) =>
+          raise AwkError(
+            "can't assign to \{array_display_name(actual)}; it's an array name.",
+          )
+        None => ()
       }
       if f.lazy_refs.contains(name) || f.params.contains(name) {
         f.scalars.set(name, v)
@@ -320,7 +347,7 @@ fn Interp::set_var(
     return
   }
   if self.arrays.contains(name) {
-    raise AwkError("can't assign to array '\{name}'")
+    raise AwkError("can't assign to \{name}; it's an array name.")
   }
   self.globals.set(name, v)
 }
@@ -719,7 +746,11 @@ fn clear_array(m : Map[String, Value]) -> Unit {
 ///|
 fn Interp::exec_stmt(self : Interp, s : Stmt) -> Unit raise AwkError {
   match s {
-    SExpr(e) => self.eval(e) |> ignore
+    SExpr(e) =>
+      match e {
+        ENum(_) | EStr(_) => raise AwkError("illegal statement")
+        _ => self.eval(e) |> ignore
+      }
     SPrint(args, redir) => {
       let ofmt = self.ofmt()
       let ofs = self.get_global_str("OFS", " ")
@@ -901,27 +932,33 @@ fn Interp::call_function(
     if i < args.length() {
       match args[i] {
         EVar(name) =>
-          match self.known_array_name(name) {
-            Some(actual) => frame.array_refs.set(p, actual)
-            None =>
-              if self.has_scalar(name) {
-                frame.scalars.set(p, self.get_var(name))
-              } else {
-                match self.top_frame() {
-                  Some(f) =>
-                    if f.params.contains(name) {
-                      let hidden = "\u{1F}loc\{self.local_seq}\u{1F}\{name}"
-                      self.local_seq = self.local_seq + 1
-                      let m : Map[String, Value] = Map([])
-                      self.arrays.set(hidden, m)
-                      f.array_refs.set(name, hidden)
-                      frame.array_refs.set(p, hidden)
-                    } else {
-                      frame.lazy_refs.set(p, name)
-                    }
-                  None => frame.lazy_refs.set(p, name)
+          if self.prog.funcs.contains(name) {
+            raise AwkError(
+              "can't use function \{name} as argument in \{def.name}",
+            )
+          } else {
+            match self.known_array_name(name) {
+              Some(actual) => frame.array_refs.set(p, actual)
+              None =>
+                if self.has_scalar(name) {
+                  frame.scalars.set(p, self.get_var(name))
+                } else {
+                  match self.top_frame() {
+                    Some(f) =>
+                      if f.params.contains(name) {
+                        let hidden = "\u{1F}loc\{self.local_seq}\u{1F}\{name}"
+                        self.local_seq = self.local_seq + 1
+                        let m : Map[String, Value] = Map([])
+                        self.arrays.set(hidden, m)
+                        f.array_refs.set(name, hidden)
+                        frame.array_refs.set(p, hidden)
+                      } else {
+                        frame.lazy_refs.set(p, name)
+                      }
+                    None => frame.lazy_refs.set(p, name)
+                  }
                 }
-              }
+            }
           }
         _ => frame.scalars.set(p, self.eval(args[i]))
       }
@@ -1126,28 +1163,27 @@ fn next_record_of(
     let re = Regex::compile(rs) catch {
       RegexError(msg) => raise AwkError("invalid RS: \{msg}")
     }
-    match re.find_from(text, stream.offset) {
-      Some((s, e)) => {
-        let start = stream.offset
-        if e == s {
-          if s < n {
-            let rec = String::from_array(chars[start:s + 1])
-            stream.offset = s + 1
-            Some(rec)
+    // `^` anchors only at absolute offset 0, which reproduces onetrueawk's
+    // initstat rules: it is live for the first record of a file (search
+    // starts at 0) and dead afterwards, since every later record resumes
+    // past a separator. Empty matches are ignored like fnematch's patlen 0.
+    let mut from = stream.offset
+    while from <= n {
+      match re.find_from(text, from) {
+        Some((s, e)) =>
+          if e > s {
+            let rec = String::from_array(chars[stream.offset:s])
+            stream.offset = e
+            return Some(rec)
           } else {
-            Some(String::from_array(chars[start:s]))
+            from = s + 1
           }
-        } else {
-          stream.offset = e
-          Some(String::from_array(chars[start:s]))
-        }
-      }
-      None => {
-        let rec = String::from_array(chars[stream.offset:n])
-        stream.offset = n
-        Some(rec)
+        None => break
       }
     }
+    let rec = String::from_array(chars[stream.offset:n])
+    stream.offset = n
+    Some(rec)
   }
 }
 

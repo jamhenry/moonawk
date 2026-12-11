@@ -159,10 +159,7 @@ test "while with parenthesized getline" {
 
 ///|
 test "rejects assignment to non-lvalue" {
-  inspect(
-    pdump("{ 1 = 2 }"),
-    content="PARSE-ERROR: line 1: assignment to non-lvalue",
-  )
+  inspect(pdump("{ 1 = 2 }"), content="PARSE-ERROR: line 1: illegal statement")
 }
 
 ///|

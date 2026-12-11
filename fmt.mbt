@@ -534,23 +534,16 @@ pub fn format_values(
       }
       'c' => {
         let body = match arg {
-          VNum(d) => {
-            let code = d.to_int()
-            if code >= 0 && code <= 0x10FFFF {
-              code.unsafe_to_char().to_string()
-            } else {
-              ""
-            }
-          }
+          VNum(d) => (d.to_int() & 255).unsafe_to_char().to_string()
           VStr(s) | VStrnum(s) => {
             let arr = s.to_array()
             if arr.length() > 0 {
               String::from_array(arr[0:1])
             } else {
-              ""
+              "\u{0}"
             }
           }
-          VUninit => ""
+          VUninit => "\u{0}"
         }
         out.write_string(pad_string("", body, width, left, false))
       }

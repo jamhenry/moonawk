@@ -129,7 +129,15 @@ fn Interp::call_builtin(
     }
     "sin" => VNum(@math.sin(self.arg_num(args, 0)))
     "cos" => VNum(@math.cos(self.arg_num(args, 0)))
-    "atan2" => VNum(@math.atan2(self.arg_num(args, 0), self.arg_num(args, 1)))
+    "atan2" =>
+      if args.length() < 2 {
+        eprintln(
+          "moonawk: warning: atan2 requires two arguments; returning 1.0",
+        )
+        VNum(1.0)
+      } else {
+        VNum(@math.atan2(self.arg_num(args, 0), self.arg_num(args, 1)))
+      }
     "exp" => VNum(@math.exp(self.arg_num(args, 0)))
     "log" => VNum(@math.ln(self.arg_num(args, 0)))
     "sqrt" => VNum(self.arg_num(args, 0).sqrt())

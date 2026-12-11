@@ -20,13 +20,14 @@ pub struct Parser {
   mut cur : Token
   ahead : Array[Token]
   mut no_gt : Bool
+  fn_names : Map[String, Bool]
 }
 
 ///|
 pub fn Parser::new(source : String) -> Parser {
   let lexer = Lexer::new(source)
   let first = lexer.scan()
-  { lexer, cur: first, ahead: [], no_gt: false, }
+  { lexer, cur: first, ahead: [], no_gt: false, fn_names: Map([]), }
 }
 
 ///|
@@ -205,6 +206,7 @@ fn Parser::parse_function(self : Parser) -> FuncDef raise ParseError {
     }
     _ => self.fail("expected function name")
   }
+  self.fn_names.set(name, true)
   self.expect(LParen, "'('")
   let params : Array[String] = []
   self.skip_newlines()
@@ -250,6 +252,46 @@ fn Parser::parse_block(self : Parser) -> Array[Stmt] raise ParseError {
 
 ///|
 fn Parser::parse_statement(self : Parser) -> Stmt raise ParseError {
+  self.parse_statement_inner() catch {
+    ParseError(msg) => raise ParseError(statement_error(msg))
+  }
+}
+
+///|
+/// Onetrueawk's yacc reports every failure inside a statement as "illegal
+/// statement"; lexer and regular-expression diagnostics pass through as-is.
+fn statement_error(msg : String) -> String {
+  if msg.contains("lex error") ||
+    msg.contains("illegal statement") ||
+    msg.contains("syntax error") ||
+    msg.contains("non-terminated") ||
+    msg.contains("nonterminated") ||
+    msg.contains("newline in regular expression") ||
+    msg.contains("can't use function") {
+    return msg
+  }
+  let cs = msg.to_array()
+  let mut i = 0
+  if cs.length() > 5 &&
+    cs[0] == 'l' &&
+    cs[1] == 'i' &&
+    cs[2] == 'n' &&
+    cs[3] == 'e' &&
+    cs[4] == ' ' {
+    i = 5
+    while i < cs.length() && cs[i] >= '0' && cs[i] <= '9' {
+      i = i + 1
+    }
+    if i + 1 < cs.length() && cs[i] == ':' && cs[i + 1] == ' ' {
+      let head = String::from_array(cs[0:i + 2])
+      return head + "illegal statement"
+    }
+  }
+  "illegal statement"
+}
+
+///|
+fn Parser::parse_statement_inner(self : Parser) -> Stmt raise ParseError {
   self.check_lex_error()
   match self.cur.kind {
     LBrace => SBlock(self.parse_block())
@@ -790,6 +832,9 @@ fn Parser::parse_primary(self : Parser) -> Expr raise ParseError {
     }
     Regex(r) => {
       self.advance()
+      let _checked : Regex = Regex::compile(r) catch {
+        RegexError(msg) => self.fail(msg)
+      }
       ERegex(r)
     }
     Ident(name) => self.parse_ident_or_call(name)
@@ -815,7 +860,10 @@ fn Parser::parse_primary(self : Parser) -> Expr raise ParseError {
       EPreDecr(operand)
     }
     KwGetline => self.parse_getline()
-    _ => self.fail("unexpected token in expression")
+    _ => {
+      self.check_lex_error()
+      self.fail("unexpected token in expression")
+    }
   }
 }
 
@@ -866,13 +914,24 @@ fn Parser::parse_ident_or_call(
         }
         self.expect(RParen, "')'")
         self.no_gt = saved
+        if (name == "sub" || name == "gsub") && args.length() == 3 {
+          match args[2] {
+            ENum(_) | EStr(_) | ERegex(_) => self.fail("syntax error")
+            _ => ()
+          }
+        }
         ECall(name, args)
       } else {
         // `f (x)` is the variable `f` concatenated with a group.
         EVar(name)
       }
     }
-    LBracket => EIndex(name, self.parse_subscripts())
+    LBracket => {
+      if self.fn_names.contains(name) {
+        self.fail("can't use function \{name} as array")
+      }
+      EIndex(name, self.parse_subscripts())
+    }
     _ => if name == "length" { ECall(name, []) } else { EVar(name) }
   }
 }
@@ -941,7 +1000,10 @@ fn Parser::parse_field_operand(self : Parser) -> Expr raise ParseError {
       self.advance()
       EUnary(UNot, self.parse_field_operand())
     }
-    _ => self.fail("expected a field index after '$'")
+    _ => {
+      self.check_lex_error()
+      self.fail("unexpected token after '$'")
+    }
   }
 }
 

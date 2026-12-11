@@ -240,13 +240,13 @@ fn decode_escape(c : Char) -> Char {
 fn RegexParser::parse_class_char(self : RegexParser) -> Char raise RegexError {
   let c = match self.peek() {
     Some(ch) => ch
-    None => raise RegexError("unterminated bracket expression")
+    None => raise RegexError("nonterminated character class")
   }
   if c == '\\' {
     self.pos = self.pos + 1
     let escaped = match self.peek() {
       Some(ch) => ch
-      None => raise RegexError("unterminated bracket expression")
+      None => raise RegexError("nonterminated character class")
     }
     self.pos = self.pos + 1
     decode_escape(escaped)
@@ -270,7 +270,7 @@ fn RegexParser::parse_bracket(self : RegexParser) -> RegexNode raise RegexError 
   while !closed {
     let c = match self.peek() {
       Some(ch) => ch
-      None => raise RegexError("unterminated bracket expression")
+      None => raise RegexError("nonterminated character class")
     }
     if c == ']' && !first {
       self.pos = self.pos + 1

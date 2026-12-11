@@ -150,6 +150,7 @@ pub struct Parser {
   mut cur : Token
   ahead : Array[Token]
   mut no_gt : Bool
+  fn_names : Map[String, Bool]
 }
 pub fn Parser::new(String) -> Self
 pub fn Parser::parse_program(Self) -> Program raise ParseError

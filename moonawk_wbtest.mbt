@@ -95,7 +95,7 @@ test "keywords, identifiers, numbers, punctuation" {
 ///|
 test "regex literal in operand position, division elsewhere" {
   inspect(
-    dump("$0 ~ /ab[/]c/ ; x = a / b"),
+    dump("$0 ~ /ab[\\/]c/ ; x = a / b"),
     content="$ NUM(0) ~ RE(ab[/]c) ; ID(x) = ID(a) / ID(b) ",
   )
 }
@@ -122,7 +122,7 @@ test "string escapes" {
 
 ///|
 test "unterminated string reports invalid token" {
-  inspect(dump("\"abc"), content="INVALID(unterminated string) ")
+  inspect(dump("\"abc"), content="INVALID(non-terminated string) ")
 }
 
 ///|
