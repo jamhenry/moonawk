@@ -48,7 +48,11 @@ From the regression suites, individual cases are excluded for the same
 reasons: `t.in t.in1 t.pipe`, `p.48 p.49 p.50` (pipes or `system()`),
 `t.randk p.48b` (C `rand()` sequences are implementation-defined) and
 `p.43 t.in2 t.intest2` (their output of a `for (k in arr)` loop depends on
-hash iteration order, which the standard leaves unspecified). Everything
+hash iteration order, which the standard leaves unspecified). One T.*
+subtest is filtered by the report helper rather than skipped: `T.argv`'s
+"delete ARGV" check asserts that `ARGV[0]` is literally `../a.out` (the
+onetrueawk local build layout) and prints `ARGV` entries in onetrueawk's
+hash order, so no separately built interpreter can reproduce it. Everything
 else runs and is compared byte for byte against the reference awk.
 
 The harness needs a C compiler (`cc`) for `echo.c`, a helper that writes its

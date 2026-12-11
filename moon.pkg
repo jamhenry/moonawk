@@ -6,6 +6,7 @@ import {
 }
 
 options(
+  "native-stub": [ "stdin_native.c" ],
   targets: {
     "stdin_native.mbt": [ "native" ],
     "stdin_wasm.mbt": [ "wasm", "wasm-gc", "js" ],
