@@ -12,15 +12,16 @@
 # Environment:
 #   REF_AWK  reference awk binary (default: original-awk)
 #   SKIP     space separated T.* tests to skip
-#            (default: suites whose fixtures hardcode the onetrueawk build
-#            path, or need gawk extensions, -safe or an 8-bit locale)
+#            (default: suites that need gawk extensions, assert exact
+#            diagnostics wording, or test the UTF-8 character-level and
+#            Latin-1 locale semantics)
 
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
 awk_bin=${1:-${MOONAWK:-}}
 ref_awk=${REF_AWK:-original-awk}
-skip=${SKIP:-T.csv T.errmsg T.expr T.re T.lilly T.sub T.utf T.utfre T.gawk T.latin1}
+skip=${SKIP:-T.csv T.errmsg T.lilly T.gawk T.utf T.utfre T.latin1}
 export ARNOLD_SKIP=${ARNOLD_SKIP:-}
 
 if [ -z "$awk_bin" ]; then
@@ -47,8 +48,13 @@ fi
 
 work=$(mktemp -d) || exit 2
 trap 'rm -rf "$work"' EXIT INT TERM
-cp -R "$here/testdir/." "$work/" || exit 2
-cd "$work" || exit 2
+mkdir -p "$work/run" || exit 2
+cp -R "$here/testdir/." "$work/run/" || exit 2
+# The self-checking suites spawn the interpreter as "../a.out" (the
+# onetrueawk local build path); mirror that layout in the temp tree.
+cp "$awk_bin" "$work/a.out" || exit 2
+chmod +x "$work/a.out"
+cd "$work/run" || exit 2
 
 # Pin the reference locale: onetrueawk switches %c to code-point (UTF-8)
 # output when MB_CUR_MAX > 1, and MoonAWK targets that behavior.
