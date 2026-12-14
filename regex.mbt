@@ -9,19 +9,12 @@ pub(all) suberror RegexError {
 }
 
 ///|
-priv enum ClassItem {
-  ClassChar(Char)
-  ClassRange(Char, Char)
-  ClassNamed(String)
-}
-
-///|
 priv enum NodeKind {
   NChar(Char)
   NAny
   NStart
   NEnd
-  NClass(Bool, Array[ClassItem])
+  NClass(Bool, Array[Char])
   NConcat(Array[RegexNode])
   NAlt(Array[RegexNode])
   /// Repeat child between min and max times; max -1 means unbounded.
@@ -45,6 +38,7 @@ priv struct RegexParser {
   chars : Array[Char]
   mut pos : Int32
   mut uid : Int32
+  mut depth : Int32
 }
 
 ///|
@@ -93,7 +87,13 @@ fn RegexParser::parse_concat(self : RegexParser) -> RegexNode raise RegexError {
   let mut scanning = true
   while scanning {
     match self.peek() {
-      None | Some('|') | Some(')') => scanning = false
+      None | Some('|') => scanning = false
+      Some(')') =>
+        if self.depth > 0 {
+          scanning = false
+        } else {
+          items.push(self.parse_repeat())
+        }
       _ => items.push(self.parse_repeat())
     }
   }
@@ -186,12 +186,18 @@ fn RegexParser::parse_atom(self : RegexParser) -> RegexNode raise RegexError {
     None => self.mk(NEmpty)
     Some('(') => {
       self.pos = self.pos + 1
+      self.depth = self.depth + 1
       let inner = self.parse_alt()
       if self.peek() != Some(')') {
         raise RegexError("unbalanced '('")
       }
       self.pos = self.pos + 1
+      self.depth = self.depth - 1
       inner
+    }
+    Some(')') => {
+      self.pos = self.pos + 1
+      self.mk(NChar(')'))
     }
     Some('[') => self.parse_bracket()
     Some('.') => {
@@ -208,12 +214,7 @@ fn RegexParser::parse_atom(self : RegexParser) -> RegexNode raise RegexError {
     }
     Some('\\') => {
       self.pos = self.pos + 1
-      let c = match self.peek() {
-        Some(ch) => ch
-        None => raise RegexError("trailing backslash")
-      }
-      self.pos = self.pos + 1
-      self.mk(NChar(decode_escape(c)))
+      self.mk(NChar(self.parse_escape()))
     }
     Some(c) => {
       self.pos = self.pos + 1
@@ -223,7 +224,84 @@ fn RegexParser::parse_atom(self : RegexParser) -> RegexNode raise RegexError {
 }
 
 ///|
-fn decode_escape(c : Char) -> Char {
+fn is_octal_digit(c : Char) -> Bool {
+  c >= '0' && c <= '7'
+}
+
+///|
+fn hex_digit_opt(c : Char) -> Int32? {
+  if c >= '0' && c <= '9' {
+    Some(c.to_int() - 48)
+  } else if c >= 'a' && c <= 'f' {
+    Some(c.to_int() - 87)
+  } else if c >= 'A' && c <= 'F' {
+    Some(c.to_int() - 55)
+  } else {
+    None
+  }
+}
+
+///|
+fn code_to_char(n : Int32) -> Char {
+  match n.to_char() {
+    Some(ch) => ch
+    None => '\u{0}'
+  }
+}
+
+///|
+fn RegexParser::parse_hex_digits(self : RegexParser, max : Int32) -> Int32 {
+  let mut n = 0
+  let mut k = 0
+  let mut scanning = true
+  while scanning && k < max {
+    match self.peek() {
+      Some(h) =>
+        match hex_digit_opt(h) {
+          Some(v) => {
+            n = n * 16 + v
+            self.pos = self.pos + 1
+            k = k + 1
+          }
+          None => scanning = false
+        }
+      None => scanning = false
+    }
+  }
+  n
+}
+
+///|
+fn RegexParser::parse_octal_digits(self : RegexParser, first : Int32) -> Int32 {
+  let mut n = first
+  let mut k = 1
+  let mut scanning = true
+  while scanning && k < 3 {
+    match self.peek() {
+      Some(d) =>
+        if is_octal_digit(d) {
+          n = n * 8 + (d.to_int() - 48)
+          self.pos = self.pos + 1
+          k = k + 1
+        } else {
+          scanning = false
+        }
+      None => scanning = false
+    }
+  }
+  n
+}
+
+///|
+/// Decodes an escape sequence after a backslash, mirroring onetrueawk's
+/// quoted(): C escapes, `\x` with up to two hex digits, `\u` with up to
+/// eight, and one to three octal digits.
+fn RegexParser::parse_escape(self : RegexParser) -> Char raise RegexError {
+  let c = match self.peek() {
+    Some(ch) => ch
+    None => raise RegexError("trailing backslash")
+  }
+  self.pos = self.pos + 1
   match c {
     'n' => '\n'
     't' => '\t'
@@ -232,27 +310,29 @@ fn decode_escape(c : Char) -> Char {
     'v' => '\u{0B}'
     'a' => '\u{07}'
     'b' => '\u{08}'
-    _ => c
+    'x' => code_to_char(self.parse_hex_digits(2))
+    'u' => code_to_char(self.parse_hex_digits(8))
+    _ =>
+      if is_octal_digit(c) {
+        code_to_char(self.parse_octal_digits(c.to_int() - 48))
+      } else {
+        c
+      }
   }
 }
 
 ///|
 fn RegexParser::parse_class_char(self : RegexParser) -> Char raise RegexError {
-  let c = match self.peek() {
-    Some(ch) => ch
+  match self.peek() {
     None => raise RegexError("nonterminated character class")
-  }
-  if c == '\\' {
-    self.pos = self.pos + 1
-    let escaped = match self.peek() {
-      Some(ch) => ch
-      None => raise RegexError("nonterminated character class")
+    Some('\\') => {
+      self.pos = self.pos + 1
+      self.parse_escape()
     }
-    self.pos = self.pos + 1
-    decode_escape(escaped)
-  } else {
-    self.pos = self.pos + 1
-    c
+    Some(ch) => {
+      self.pos = self.pos + 1
+      ch
+    }
   }
 }
 
@@ -264,7 +344,10 @@ fn RegexParser::parse_bracket(self : RegexParser) -> RegexNode raise RegexError 
     negated = true
     self.pos = self.pos + 1
   }
-  let items : Array[ClassItem] = []
+  // Mirrors onetrueawk's cclenter(): a flat character list in which
+  // "lo-hi" ranges expand in place, reversed ranges drop both endpoints,
+  // and POSIX named classes expand into their member characters.
+  let buf : Array[Char] = []
   let mut first = true
   let mut closed = false
   while !closed {
@@ -290,29 +373,51 @@ fn RegexParser::parse_bracket(self : RegexParser) -> RegexNode raise RegexError 
       }
       if found {
         let name = String::from_array(self.chars[self.pos + 2:j])
-        items.push(ClassNamed(name))
         self.pos = j + 2
+        let mut code = 1
+        while code < 128 {
+          let ch = code_to_char(code)
+          if class_named_matches(name, ch) {
+            buf.push(ch)
+          }
+          code = code + 1
+        }
         continue
       }
     }
-    let lo = self.parse_class_char()
-    if self.peek() == Some('-') && self.peek_at(1) is Some(n) && n != ']' {
+    if c == '-' && buf.length() > 0 && self.peek_at(1) is Some(n) && n != ']' {
       self.pos = self.pos + 1
       let hi = self.parse_class_char()
-      items.push(ClassRange(lo, hi))
+      let lo = buf[buf.length() - 1]
+      if lo > hi {
+        buf.pop() |> ignore
+      } else {
+        let mut code = lo.to_int() + 1
+        while code <= hi.to_int() {
+          buf.push(code_to_char(code))
+          code = code + 1
+        }
+      }
     } else {
-      items.push(ClassChar(lo))
+      buf.push(self.parse_class_char())
     }
   }
-  if items.length() == 0 {
-    raise RegexError("empty bracket expression")
+  if buf.length() == 0 {
+    if negated {
+      self.mk(NClass(true, []))
+    } else {
+      // onetrueawk compiles an empty class as an expression that matches
+      // the empty string, so "x[z-a]y" matches "xy".
+      self.mk(NEmpty)
+    }
+  } else {
+    self.mk(NClass(negated, buf))
   }
-  self.mk(NClass(negated, items))
 }
 
 ///|
 pub fn Regex::compile(source : String) -> Regex raise RegexError {
-  let parser = { chars: source.to_array(), pos: 0, uid: 0, }
+  let parser = { chars: source.to_array(), pos: 0, uid: 0, depth: 0, }
   let root = parser.parse_alt()
   if parser.pos < parser.chars.length() {
     raise RegexError("unbalanced ')'")
@@ -353,15 +458,10 @@ fn class_named_matches(name : String, c : Char) -> Bool {
 }
 
 ///|
-fn class_matches(items : Array[ClassItem], c : Char) -> Bool {
+fn class_matches(items : Array[Char], c : Char) -> Bool {
   let mut i = 0
   while i < items.length() {
-    let matched = match items[i] {
-      ClassChar(x) => x == c
-      ClassRange(lo, hi) => c >= lo && c <= hi
-      ClassNamed(name) => class_named_matches(name, c)
-    }
-    if matched {
+    if items[i] == c {
       return true
     }
     i = i + 1

@@ -83,6 +83,18 @@ test "sub and gsub" {
     run_awk("BEGIN { s=\"abc\"; n=gsub(/x/, \"y\", s); print n, s }", ""),
     content="0 abc\n",
   )
+  inspect(
+    run_awk("BEGIN { s=\"az\"; gsub(/a*/, \"x\", s); print s }", ""),
+    content="xzx\n",
+  )
+  inspect(
+    run_awk("BEGIN { s=\"a\"; gsub(/a?b?c?/, \"x\", s); print s }", ""),
+    content="x\n",
+  )
+  inspect(
+    run_awk("BEGIN { s=\"0a\"; gsub(/[0-9]*/, \"xyz\", s); print s }", ""),
+    content="xyzaxyz\n",
+  )
 }
 
 ///|

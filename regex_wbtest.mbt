@@ -77,7 +77,19 @@ test "escapes" {
 test "compile errors" {
   inspect(rfind("a(b", "ab"), content="ERR")
   inspect(rfind("[abc", "a"), content="ERR")
-  inspect(rfind("a)", "a"), content="ERR")
+}
+
+///|
+test "onetrueawk escapes and classes" {
+  inspect(rfind("\\141\\142", "ab"), content="0,2")
+  inspect(rfind("\\056", "."), content="0,1")
+  inspect(rfind("\\x41", "A"), content="0,1")
+  inspect(rfind("[\\60-2\\65-6\\71]", "9"), content="0,1")
+  inspect(rfind("[\\60-2\\65-6\\71]", "3"), content="none")
+  inspect(rfind("[0\\-9]", "-"), content="0,1")
+  inspect(rfind("x[z-a]y", "xy"), content="0,2")
+  inspect(rfind("x[z-a]y", "xay"), content="none")
+  inspect(rfind("a)", "xa)"), content="1,3")
 }
 
 ///|

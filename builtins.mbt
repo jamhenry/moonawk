@@ -329,6 +329,7 @@ fn substitute(
   let sb = StringBuilder()
   let mut pos = 0
   let mut count = 0
+  let mut after_nonempty = false
   let mut running = true
   while running && pos <= n {
     match re.find_from(text, pos) {
@@ -337,6 +338,18 @@ fn substitute(
         running = false
       }
       Some((s, e)) => {
+        if global && s == e && after_nonempty && s == pos {
+          // An empty match right where the previous non-empty match ended
+          // is skipped: advance past one character instead.
+          if s < n {
+            sb.write_char(chars[s])
+            pos = s + 1
+            after_nonempty = false
+          } else {
+            running = false
+          }
+          continue
+        }
         sb.write_string(String::from_array(chars[pos:s]))
         let matched = String::from_array(chars[s:e])
         sb.write_string(expand_replacement(repl, matched))
@@ -353,6 +366,7 @@ fn substitute(
           }
         } else {
           pos = e
+          after_nonempty = true
         }
       }
     }
