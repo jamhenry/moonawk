@@ -423,3 +423,79 @@ test "missing fields compare as empty strings" {
     content="0 1 0 1 0\n",
   )
 }
+
+///|
+test "division and modulo by zero" {
+  inspect(run_awk("BEGIN { print 1 / 0 }", ""), content="ERR: division by zero")
+  inspect(
+    run_awk("BEGIN { print 1 % 0 }", ""),
+    content="ERR: division by zero in mod",
+  )
+  inspect(
+    run_awk("BEGIN { x = 1; x /= 0 }", ""),
+    content="ERR: division by zero in /=",
+  )
+  inspect(
+    run_awk("BEGIN { x = 1; x %= 0 }", ""),
+    content="ERR: division by zero in %=",
+  )
+}
+
+///|
+test "srand without argument reseeds from the clock" {
+  inspect(
+    run_awk("BEGIN { a = srand(); b = srand(); print a, (b > 1000000000) }", ""),
+    content="1 1\n",
+  )
+  inspect(
+    run_awk("BEGIN { srand(42); x = srand(); print x }", ""),
+    content="42\n",
+  )
+}
+
+///|
+test "paragraph mode newline is a field separator" {
+  inspect(
+    run_awk(
+      "BEGIN { RS = \"\"; FS = \",\" } { print NF, $1, $2, $3, $4 }", "a,b\nc,d\n",
+    ),
+    content="4 a b c d\n",
+  )
+  inspect(
+    run_awk(
+      "BEGIN { RS = \"\"; FS = \"[,;]\" } { print NF, $1, $2, $3, $4 }", "a,b\nc;d\n",
+    ),
+    content="4 a b c d\n",
+  )
+  inspect(
+    run_awk(
+      "BEGIN { s = \"a,b\" sprintf(\"%c\", 10) \"c,d\"; print split(s, arr, \",\") }",
+      "",
+    ),
+    content="3\n",
+  )
+  inspect(run_awk("BEGIN { FS = \",\" } { print NF }", "a,b\n"), content="2\n")
+}
+
+///|
+test "substr clamps start without shifting length" {
+  inspect(
+    run_awk("BEGIN { print substr(\"hello\", 0, 3) }", ""),
+    content="hel\n",
+  )
+  inspect(
+    run_awk("BEGIN { print substr(\"hello\", -1, 3) }", ""),
+    content="hel\n",
+  )
+  inspect(
+    run_awk("BEGIN { print substr(\"hello\", 2, 10) }", ""),
+    content="ello\n",
+  )
+  inspect(
+    run_awk("BEGIN { print substr(\"hello\", 0, 10) }", ""),
+    content="hello\n",
+  )
+  inspect(run_awk("BEGIN { print substr(\"hello\", 2, 0) }", ""), content="\n")
+  inspect(run_awk("BEGIN { print substr(\"hello\", 9, 3) }", ""), content="\n")
+  inspect(run_awk("BEGIN { print substr(\"hello\", 2) }", ""), content="ello\n")
+}

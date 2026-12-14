@@ -412,7 +412,8 @@ fn Interp::field_count(self : Interp) -> Int32 raise AwkError {
 fn Interp::ensure_fields(self : Interp) -> Unit raise AwkError {
   if !self.fields_valid {
     let fs = self.get_global_str("FS", " ")
-    self.fields = self.split_fields(self.record, fs)
+    let paragraph = self.get_global_str("RS", "\n") == ""
+    self.fields = self.split_fields(self.record, fs, paragraph)
     self.fields_valid = true
   }
 }
@@ -440,7 +441,8 @@ fn Interp::set_record(self : Interp, rec : String) -> Unit raise AwkError {
   self.record = rec
   self.record_ofs = self.get_global_str("OFS", " ")
   let fs = self.get_global_str("FS", " ")
-  self.fields = self.split_fields(rec, fs)
+  let paragraph = self.get_global_str("RS", "\n") == ""
+  self.fields = self.split_fields(rec, fs, paragraph)
   self.fields_valid = true
   self.record_valid = true
 }
@@ -609,8 +611,18 @@ fn Interp::eval(self : Interp, e : Expr) -> Value raise AwkError {
             AAdd => cur + rv
             ASub => cur - rv
             AMul => cur * rv
-            ADiv => cur / rv
-            AMod => cur % rv
+            ADiv => {
+              if rv == 0.0 {
+                raise AwkError("division by zero in /=")
+              }
+              cur / rv
+            }
+            AMod => {
+              if rv == 0.0 {
+                raise AwkError("division by zero in %=")
+              }
+              cur % rv
+            }
             _ => @math.pow(cur, rv)
           }
           VNum(result)
@@ -667,8 +679,20 @@ fn Interp::eval_binary(
     OpAdd => VNum(a.to_num() + b.to_num())
     OpSub => VNum(a.to_num() - b.to_num())
     OpMul => VNum(a.to_num() * b.to_num())
-    OpDiv => VNum(a.to_num() / b.to_num())
-    OpMod => VNum(a.to_num() % b.to_num())
+    OpDiv => {
+      let den = b.to_num()
+      if den == 0.0 {
+        raise AwkError("division by zero")
+      }
+      VNum(a.to_num() / den)
+    }
+    OpMod => {
+      let den = b.to_num()
+      if den == 0.0 {
+        raise AwkError("division by zero in mod")
+      }
+      VNum(a.to_num() % den)
+    }
     OpPow => VNum(@math.pow(a.to_num(), b.to_num()))
     OpConcat => {
       let convfmt = self.convfmt()

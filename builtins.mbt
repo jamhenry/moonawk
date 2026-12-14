@@ -30,6 +30,7 @@ fn Interp::split_fields(
   self : Interp,
   text : String,
   sep : String,
+  paragraph : Bool,
 ) -> Array[String] raise AwkError {
   let out : Array[String] = []
   let chars = text.to_array()
@@ -65,10 +66,12 @@ fn Interp::split_fields(
   }
   if sep_chars.length() == 1 {
     let c = sep_chars[0]
+    // In paragraph mode (RS = "") newline is always a field separator.
+    let split_nl = paragraph && c != '\n'
     let mut start = 0
     let mut i = 0
     while i < n {
-      if chars[i] == c {
+      if chars[i] == c || (split_nl && chars[i] == '\n') {
         out.push(String::from_array(chars[start:i]))
         start = i + 1
       }
@@ -80,7 +83,20 @@ fn Interp::split_fields(
   let re = self.compile_regex(sep)
   let mut pos = 0
   while pos <= n {
-    match re.find_from(text, pos) {
+    let mut found = re.find_from(text, pos)
+    if paragraph {
+      let mut k = pos
+      while k < n && chars[k] != '\n' {
+        k = k + 1
+      }
+      if k < n {
+        found = match found {
+          Some((s, e)) => if k <= s { Some((k, k + 1)) } else { Some((s, e)) }
+          None => Some((k, k + 1))
+        }
+      }
+    }
+    match found {
       None => {
         out.push(String::from_array(chars[pos:n]))
         pos = n + 1
@@ -207,24 +223,32 @@ fn Interp::builtin_substr(
   self : Interp,
   args : Array[Expr],
 ) -> Value raise AwkError {
-  let s = self.arg_str(args, 0)
-  let start = self.arg_num(args, 1).to_int64().to_double()
-  let end = if args.length() >= 3 {
-    start + self.arg_num(args, 2).to_int64().to_double()
+  let chars = self.arg_str(args, 0).to_array()
+  let k = (chars.length() + 1).to_double()
+  // onetrueawk clamps the start into [1, len+1] without shifting the length,
+  // then clamps the length into [0, len+1-start].
+  let mut m = self.arg_num(args, 1).to_int64().to_double()
+  if m <= 0.0 {
+    m = 1.0
+  } else if m > k {
+    m = k
+  }
+  let mut n = if args.length() >= 3 {
+    self.arg_num(args, 2).to_int64().to_double()
   } else {
-    1.0e300
+    k - 1.0
   }
-  let chars = s.to_array()
-  let sb = StringBuilder()
-  let mut i = 0
-  while i < chars.length() {
-    let pos = (i + 1).to_double()
-    if pos >= start && pos < end {
-      sb.write_char(chars[i])
-    }
-    i = i + 1
+  if n < 0.0 {
+    n = 0.0
+  } else if n > k - m {
+    n = k - m
   }
-  VStr(sb.to_string())
+  let start = m.to_int() - 1
+  let end = start + n.to_int()
+  if start >= chars.length() || end <= start {
+    return VStr("")
+  }
+  VStr(String::from_array(chars[start:end]))
 }
 
 ///|
@@ -277,7 +301,7 @@ fn Interp::builtin_split(
   } else {
     self.get_global_str("FS", " ")
   }
-  let pieces = self.split_fields(text, sep)
+  let pieces = self.split_fields(text, sep, false)
   let m = self.array_ref(dest)
   clear_array(m)
   let mut i = 0
@@ -430,7 +454,12 @@ fn Interp::next_rand(self : Interp) -> Double {
 ///|
 fn Interp::set_seed(self : Interp, args : Array[Expr]) -> Double raise AwkError {
   let prev = self.rand_seed
-  let seed = if args.length() > 0 { self.eval(args[0]).to_num() } else { 1.0 }
+  let seed = if args.length() > 0 {
+    self.eval(args[0]).to_num()
+  } else {
+    // Like onetrueawk, srand() with no argument resets the seed to time(NULL).
+    (@env.now() / 1000UL).to_double()
+  }
   self.rand_seed = seed
   let bits = seed.to_int64().reinterpret_as_uint64()
   self.rng_state = if bits == 0UL { 0x9E3779B97F4A7C15UL } else { bits | 1UL }

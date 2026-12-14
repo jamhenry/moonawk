@@ -295,7 +295,7 @@ fn run_awk(
 
 ///|
 fn main {
-  let argv = @env.args()
+  let argv = cli_args()
   let mut i = 1
   let mut fs_opt : String? = None
   let assigns : Array[String] = []

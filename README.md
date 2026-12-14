@@ -8,7 +8,7 @@ conformance testing against [The One True Awk](https://github.com/onetrueawk/awk
 > engine, the full builtin set including `printf` formats, I/O redirection
 > (`>`, `>>`, `<`), every POSIX form of `getline`, output pipes
 > (`print | cmd`), `close()`, `fflush()` and `system()` (subprocesses on
-> native targets), a CLI and an embeddable library API. CI runs 92 unit
+> native targets), a CLI and an embeddable library API. CI runs 96 unit
 > tests on wasm/wasm-gc/js/native and a differential conformance suite
 > against `original-awk`: 29 of 29 suites pass byte for byte (the skipped
 > suites and the reasons are listed in
@@ -18,10 +18,15 @@ conformance testing against [The One True Awk](https://github.com/onetrueawk/awk
 
 ## Why
 
-MoonBit has no AWK implementation with systematic conformance evidence. AWK
-remains the shortest path for many log-processing and data-cleaning tasks,
-and a well-tested interpreter doubles as an embeddable scripting layer for
-MoonBit applications.
+AWK remains the shortest path for many log-processing and data-cleaning
+tasks, and a well-tested interpreter doubles as an embeddable scripting
+layer for MoonBit applications. mooncakes already has
+[`zhengming2004/awk`](https://github.com/zhengming2004/moonbit-awk)
+(record/CSV processing; its README says it is not POSIX/GNU AWK
+compatible and leaves files, pipes and stdio to a Node host) and
+`cli/awk` (a MoonX awk command built on it). MoonAWK targets the full
+POSIX scope in MoonBit, with native subprocesses and byte-exact
+conformance evidence against The One True Awk's own test suite.
 
 ## Design
 
@@ -52,12 +57,26 @@ conformance/           vendored onetrueawk test suite and differential runner
 
 ## Usage
 
+As a library (`moon add jamhenry/moonawk`):
+
+```moonbit
+let out = @moonawk.interpret("$3 == \"dev\" { print $1 }", input)
+```
+
+The call runs the script fully in memory and returns the accumulated output,
+so embedding needs no process or temporary files.
+
+As a CLI:
+
 ```sh
 moon build --target native --release
 _build/native/release/build/cmd/main/main.exe '{print $1}' access.log
 ```
 
-See [examples/](examples/README.md) for the log-aggregation, embedded and
+The CLI also builds for the other targets: `moon build --target js
+--release` produces a Node entry point (`node .../cmd/main/main.js '...'`),
+and the wasm-gc build runs under `moonrun`. See
+[examples/](examples/README.md) for the log-aggregation, embedded and
 CSV de-duplication scenarios.
 
 ## Testing
@@ -92,6 +111,15 @@ list of known deviations.
   therefore not part of the passing set.
 - Exact error-message wording is not matched to onetrueawk
   (`T.errmsg`/`T.lilly` are skipped).
+- On wasm/wasm-gc/js builds, standard input (no file operands, `-f -`,
+  `getline < "/dev/stdin"`) goes through `moonbitlang/x/fs` and
+  `/dev/stdin`, which is unavailable on Windows hosts such as `moonrun`
+  on Windows. Native builds use the C runtime and read stdin everywhere.
+- Standard output is buffered in memory for the whole run and written at
+  exit (or on `fflush()` / when a redirect is first opened), and `print >
+  file` / `print >> file` re-sync the redirected file on every write.
+  Typical log-processing jobs are fine; for very large outputs or
+  redirected files prefer splitting the work or the native build.
 
 ## License
 
