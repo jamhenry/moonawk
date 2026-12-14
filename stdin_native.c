@@ -59,7 +59,7 @@ MOONBIT_FFI_EXPORT int32_t moonawk_write_stdout(uint8_t *buf, int32_t len) {
 
 static FILE *moonawk_cmds[MOONAWK_CMD_SLOTS];
 
-static int32_t moonawk_cmd_open(uint8_t *cmd, int32_t len, const char *mode) {
+static int32_t cmd_open_mode(uint8_t *cmd, int32_t len, const char *mode) {
   int i;
   FILE *fp;
   char *text;
@@ -83,11 +83,11 @@ static int32_t moonawk_cmd_open(uint8_t *cmd, int32_t len, const char *mode) {
 }
 
 MOONBIT_FFI_EXPORT int32_t moonawk_cmd_open(uint8_t *cmd, int32_t len) {
-  return moonawk_cmd_open(cmd, len, "r");
+  return cmd_open_mode(cmd, len, "r");
 }
 
 MOONBIT_FFI_EXPORT int32_t moonawk_cmd_open_w(uint8_t *cmd, int32_t len) {
-  return moonawk_cmd_open(cmd, len, "w");
+  return cmd_open_mode(cmd, len, "w");
 }
 
 MOONBIT_FFI_EXPORT int32_t moonawk_cmd_read(int32_t id, uint8_t *buf,
