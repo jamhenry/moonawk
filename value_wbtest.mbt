@@ -11,6 +11,9 @@ test "looks_numeric grammar" {
   inspect(looks_numeric("abc"), content="false")
   inspect(looks_numeric("0x10"), content="false")
   inspect(looks_numeric("1 2"), content="false")
+  inspect(looks_numeric("2e100"), content="true")
+  inspect(looks_numeric("2e1000"), content="false")
+  inspect(looks_numeric("-2e1000"), content="false")
 }
 
 ///|

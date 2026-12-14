@@ -632,16 +632,33 @@ fn Parser::parse_in(self : Parser) -> Expr raise ParseError {
 fn Parser::parse_match(self : Parser) -> Expr raise ParseError {
   let mut left = self.parse_relational()
   while true {
-    match self.cur.kind {
-      Match => {
+    let op = match self.cur.kind {
+      Match => Some(OpMatch)
+      NotMatch => Some(OpNotMatch)
+      _ => None
+    }
+    match op {
+      Some(op) => {
         self.advance()
-        left = EBinary(OpMatch, left, self.parse_relational())
+        match self.cur.kind {
+          Regex(r) => {
+            // A regex literal is a complete right operand: onetrueawk
+            // reduces `pattern ~ reg_expr` immediately, so a following
+            // `!$2` concatenates with the match result instead of the
+            // regex.
+            self.advance()
+            let _checked : Regex = Regex::compile(r) catch {
+              RegexError(msg) => self.fail(msg)
+            }
+            left = EBinary(op, left, ERegex(r))
+            while starts_expr(self.cur.kind) {
+              left = EBinary(OpConcat, left, self.parse_additive())
+            }
+          }
+          _ => left = EBinary(op, left, self.parse_relational())
+        }
       }
-      NotMatch => {
-        self.advance()
-        left = EBinary(OpNotMatch, left, self.parse_relational())
-      }
-      _ => break
+      None => break
     }
   }
   left
@@ -674,7 +691,15 @@ fn Parser::parse_relational(self : Parser) -> Expr raise ParseError {
 ///|
 fn starts_expr(kind : TokenKind) -> Bool {
   match kind {
-    Number(_) | Str(_) | Regex(_) | Ident(_) | Dollar | LParen | Not => true
+    Number(_)
+    | Str(_)
+    | Regex(_)
+    | Ident(_)
+    | Dollar
+    | LParen
+    | Not
+    | Incr
+    | Decr => true
     _ => false
   }
 }
@@ -764,21 +789,21 @@ fn Parser::parse_power(self : Parser) -> Expr raise ParseError {
 
 ///|
 fn Parser::parse_postfix(self : Parser) -> Expr raise ParseError {
-  let mut expr = self.parse_primary()
-  while true {
-    match self.cur.kind {
-      Incr => {
-        self.advance()
-        expr = EPostIncr(expr)
-      }
-      Decr => {
-        self.advance()
-        expr = EPostDecr(expr)
-      }
-      _ => break
+  // onetrueawk's grammar only allows one postfix operator per `var`. A
+  // second `++`/`--` cannot attach to the result and instead starts a new
+  // concatenated term: `$1++++$2` is `($1++) (++$2)`.
+  let expr = self.parse_primary()
+  match self.cur.kind {
+    Incr => {
+      self.advance()
+      EPostIncr(expr)
     }
+    Decr => {
+      self.advance()
+      EPostDecr(expr)
+    }
+    _ => expr
   }
-  expr
 }
 
 ///|

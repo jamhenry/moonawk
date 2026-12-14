@@ -24,6 +24,51 @@ test "printf integer conversions" {
 }
 
 ///|
+test "printf star width and length modifiers" {
+  inspect(format_values("%*s", [VNum(3.0), VStr("x")], "%.6g"), content="  x")
+  inspect(
+    format_values("%-*s|", [VNum(3.0), VStr("x")], "%.6g"),
+    content="x  |",
+  )
+  inspect(
+    format_values("%*.*s", [VNum(2.0), VNum(1.0), VStr("hello")], "%.6g"),
+    content=" h",
+  )
+  inspect(
+    format_values("%-*.*s|", [VNum(3.0), VNum(1.0), VStr("hello")], "%.6g"),
+    content="h  |",
+  )
+  inspect(format_values("%*s", [VNum(-3.0), VStr("x")], "%.6g"), content="x  ")
+  inspect(
+    format_values("%*.*s", [VNum(5.0), VNum(-1.0), VStr("hello")], "%.6g"),
+    content="hello",
+  )
+  inspect(
+    format_values(
+      "%ld %lld %zd %jd %hd %hhd",
+      [
+        VNum(10000.0),
+        VNum(10000.0),
+        VNum(10000.0),
+        VNum(10000.0),
+        VNum(10000.0),
+        VNum(10000.0),
+      ],
+      "%.6g",
+    ),
+    content="10000 10000 10000 10000 10000 10000",
+  )
+  inspect(
+    format_values(
+      "%lx %llx %zx %jx %hx %hhx",
+      [VNum(16.0), VNum(16.0), VNum(16.0), VNum(16.0), VNum(16.0), VNum(16.0)],
+      "%.6g",
+    ),
+    content="10 10 10 10 10 10",
+  )
+}
+
+///|
 test "printf floats" {
   inspect(format_values("%f", [VNum(3.14159265)], "%.6g"), content="3.141593")
   inspect(format_values("%.2f", [VNum(3.14159265)], "%.6g"), content="3.14")

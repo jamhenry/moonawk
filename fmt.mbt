@@ -489,17 +489,64 @@ pub fn format_values(
       }
     }
     let mut width = 0
-    while i < n && fmt_char_is_digit(cs[i]) {
-      width = width * 10 + (cs[i].to_int() - 48)
+    if i < n && cs[i] == '*' {
       i = i + 1
+      let w = if ai < args.length() { args[ai].to_num().to_int64() } else { 0L }
+      if ai < args.length() {
+        ai = ai + 1
+      }
+      if w < 0L {
+        left = true
+        width = (-w).to_int()
+      } else {
+        width = w.to_int()
+      }
+    } else {
+      while i < n && fmt_char_is_digit(cs[i]) {
+        width = width * 10 + (cs[i].to_int() - 48)
+        i = i + 1
+      }
     }
     let mut prec = -1
     if i < n && cs[i] == '.' {
       i = i + 1
       prec = 0
-      while i < n && fmt_char_is_digit(cs[i]) {
-        prec = prec * 10 + (cs[i].to_int() - 48)
+      if i < n && cs[i] == '*' {
         i = i + 1
+        let p = if ai < args.length() {
+          args[ai].to_num().to_int64()
+        } else {
+          0L
+        }
+        if ai < args.length() {
+          ai = ai + 1
+        }
+        if p < 0L {
+          prec = -1
+        } else {
+          prec = p.to_int()
+        }
+      } else {
+        while i < n && fmt_char_is_digit(cs[i]) {
+          prec = prec * 10 + (cs[i].to_int() - 48)
+          i = i + 1
+        }
+      }
+    }
+    // onetrueawk drops the length modifiers before handing the spec to C,
+    // so %ld, %hhd and friends all behave like the plain conversion.
+    while i < n {
+      let m = cs[i]
+      if m == 'h' ||
+        m == 'j' ||
+        m == 'L' ||
+        m == 'l' ||
+        m == 'q' ||
+        m == 't' ||
+        m == 'z' {
+        i = i + 1
+      } else {
+        break
       }
     }
     let spec = if i < n { cs[i] } else { '%' }

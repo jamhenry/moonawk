@@ -257,6 +257,23 @@ test "increment operators" {
     run_awk("BEGIN { x = 5; print x++, x, ++x, x--, --x }", ""),
     content="5 6 7 7 5\n",
   )
+  inspect(run_awk("{ x = $1++++$2; print $1, x }", "1 3\n"), content="2 14\n")
+  inspect(run_awk("{ i = 1; print ($++$++i) }", "1 2 3\n"), content="3\n")
+}
+
+///|
+test "regex literal ends match operand" {
+  inspect(
+    run_awk("{ print ($1 ~ /abc/ !$2) }", "0 0\nabc 0\n"),
+    content="01\n11\n",
+  )
+  inspect(run_awk("{ print ($1 ~ \"abc\" !$2) }", "0 0\n"), content="0\n")
+}
+
+///|
+test "overflowing numeric strings compare as strings" {
+  inspect(run_awk("{ print ($1 == $2) }", "2e1000 2.0e1000\n"), content="0\n")
+  inspect(run_awk("{ print ($1 == $2) }", "2e100 2.000e100\n"), content="1\n")
 }
 
 ///|

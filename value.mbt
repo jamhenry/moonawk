@@ -94,7 +94,13 @@ pub fn looks_numeric(s : String) -> Bool {
   while i < n && value_is_space(cs[i]) {
     i = i + 1
   }
-  i == n
+  if i != n {
+    return false
+  }
+  // onetrueawk's is_valid_number() rejects strings whose strtod conversion
+  // overflows (ERANGE): a field like "2e1000" is not a numeric string and
+  // compares as plain text.
+  !parse_num_prefix(s).is_inf()
 }
 
 ///|
