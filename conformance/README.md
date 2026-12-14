@@ -8,9 +8,9 @@ under the Lucent permissive license; see `testdir/LICENSE.onetrueawk`.
 Local modifications, kept deliberately small:
 
 - `T.arnold` takes the awk binary from the `awk` environment variable and
-  supports `ARNOLD_SKIP` to omit individual fixtures, so the harness can
-  point it at the implementation under test and skip cases that need
-  `system()`.
+  supports `ARNOLD_SKIP` to omit individual fixtures. The harness points it
+  at the implementation under test; `ARNOLD_SKIP` defaults to empty, so all
+  fixtures run.
 
 Excluded from the vendor:
 
@@ -24,7 +24,8 @@ Excluded from the vendor:
   and with the implementation under test (`awk`), then diff the outputs.
 - `T.*` (about 30 scripts) are self-checking: they compute expected results
   by independent means and print `failed` on a mismatch. `T.re` and `T.sub`
-  generate and verify regular-expression and substitution cases.
+  generate and verify regular-expression and substitution cases, and the
+  `T.*` drivers may spawn the interpreter as `../a.out`.
 
 ## Running
 
@@ -34,29 +35,60 @@ conformance/run.sh /path/to/moonawk
 ```
 
 `REF_AWK` selects the reference binary (default `original-awk`, i.e. The One
-True Awk).
+True Awk), `SKIP` overrides the list of skipped `T.*` suites, and the harness
+pins `LC_ALL=C.UTF-8` to match onetrueawk's `%c` behavior. The harness copies
+`testdir/` into a temporary directory and installs the implementation under
+test as `../a.out` there, because the self-checking suites spawn it by that
+onetrueawk build path. A C compiler (`cc`) is required to build the `echo`
+helper.
 
-MoonAWK implements input command pipes (`cmd | getline`) on native targets
-by running the command eagerly and buffering its output; `close(cmd)` then
-reports the command's exit status. Output pipes (`print | cmd`) and
-`system()` are not implemented yet, and the wasm/js targets cannot spawn
-commands, so the default `SKIP` list leaves out the suites that depend on
-them: `T.system T.close T.redir T.getline T.expr T.re T.lilly T.sub T.utf
-T.utfre`. `T.csv` tests the non-POSIX CSV mode, `T.errmsg` asserts exact
-error wording, `T.gawk` tests gawk extensions, and `T.latin1` needs an 8-bit
-locale; these are skipped for POSIX scope. Inside `T.arnold`, the `space`
-(pipes) and `system-status` (`system()`) fixtures are skipped.
+## Subprocess features
 
-From the regression suites, individual cases are excluded for the same
-reasons: `t.in t.in1 t.pipe`, `p.48 p.49 p.50` (pipes or `system()`),
-`t.randk p.48b` (C `rand()` sequences are implementation-defined) and
-`p.43 t.in2 t.intest2` (their output of a `for (k in arr)` loop depends on
-hash iteration order, which the standard leaves unspecified). One T.*
-subtest is filtered by the report helper rather than skipped: `T.argv`'s
-"delete ARGV" check asserts that `ARGV[0]` is literally `../a.out` (the
-onetrueawk local build layout) and prints `ARGV` entries in onetrueawk's
-hash order, so no separately built interpreter can reproduce it. Everything
-else runs and is compared byte for byte against the reference awk.
+Native builds implement the POSIX subprocess features:
 
-The harness needs a C compiler (`cc`) for `echo.c`, a helper that writes its
-arguments unchanged for the tests to consume.
+- `cmd | getline` runs the command through the shell and buffers its whole
+  output before the first record is read;
+- `print | cmd` streams output to the command; `close(cmd)` finishes it
+  (returning 0, or -1 when the target was never open or closing failed) and
+  `fflush(cmd)` flushes without closing;
+- `system()` returns the command's exit status, with onetrueawk's
+  `256 + signal` convention for signal deaths and -1 when `system(3)` fails;
+- `getline < file`, `> file`, `>> file` and the `/dev/stdout`,
+  `/dev/stderr`, `/dev/stdin` streams are handled by the same byte-level
+  I/O layer.
+
+The wasm/wasm-gc/js targets have no process API: there `system()` returns -1
+and pipe operations raise
+`command pipes are not supported on this target`.
+
+## Skips
+
+By default the harness leaves out seven `T.*` suites that fall outside the
+POSIX scope or the byte-transparent string model:
+
+- `T.csv` — gawk's non-POSIX CSV mode;
+- `T.errmsg` — asserts exact error-message wording;
+- `T.lilly` — diffs syntax-diagnostic wording against the awk on `PATH`;
+- `T.gawk` — gawk-adapted expectations;
+- `T.utf`, `T.utfre` — multi-byte character-level semantics; MoonAWK
+  strings are byte-transparent (`LC_ALL=C` semantics);
+- `T.latin1` — 8-bit Latin-1 locale.
+
+Everything else runs and is compared byte for byte against the reference
+awk, including the self-checking `T.expr`, `T.re`, `T.sub`, `T.system`,
+`T.close`, `T.redir` and `T.getline` suites and the pipe/system-dependent
+`t.in`, `t.in1`, `t.pipe`, `p.48`, `p.49`, `p.50` regression programs:
+29 of 29 suites pass on Linux native.
+
+Two regression cases are excluded for reasons the standard leaves
+unspecified, not because of missing features:
+
+- `t.randk`, `p.48b` — their output depends on C `rand()` sequences, which
+  are implementation-defined;
+- `p.43`, `t.in2`, `t.intest2` — their output depends on `for (k in arr)`
+  hash iteration order.
+
+One self-check is filtered by the report helper instead of being skipped:
+`T.argv`'s "delete ARGV" subtest asserts that `ARGV[0]` is literally
+`../a.out` and prints `ARGV` entries in onetrueawk's hash order, which no
+separately built interpreter can reproduce.

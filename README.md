@@ -5,13 +5,16 @@ conformance testing against [The One True Awk](https://github.com/onetrueawk/awk
 
 > Status: December 2026. The core language is complete: hand-written lexer
 > and parser, tree-walking interpreter with AWK value semantics, a POSIX ERE
-> engine, the full builtin set including `printf` formats, `print > file` /
-> `getline < file`, `cmd | getline` (native targets), a CLI and an embeddable
-> library API. CI runs 88 unit tests on wasm/wasm-gc/js/native and a
-> differential conformance suite against `original-awk`: 22 of 22 suites
-> pass byte for byte (skipped suites listed in
+> engine, the full builtin set including `printf` formats, I/O redirection
+> (`>`, `>>`, `<`), every POSIX form of `getline`, output pipes
+> (`print | cmd`), `close()`, `fflush()` and `system()` (subprocesses on
+> native targets), a CLI and an embeddable library API. CI runs 92 unit
+> tests on wasm/wasm-gc/js/native and a differential conformance suite
+> against `original-awk`: 29 of 29 suites pass byte for byte (the skipped
+> suites and the reasons are listed in
 > [conformance/README.md](conformance/README.md)). gawk extensions
-> (`gensub`, `FPAT`, coprocesses, CSV mode, ...) are out of scope.
+> (`gensub`, `FPAT`, coprocesses, CSV mode, ...) and multi-byte character
+> semantics are out of scope.
 
 ## Why
 
@@ -26,7 +29,9 @@ MoonBit applications.
 - Recursive-descent parser producing a small AST.
 - Tree-walking interpreter with explicit AWK value semantics
   (uninitialized / number / string / strnum).
-- Own POSIX ERE engine (leftmost-longest match, UTF-8 aware).
+- Own POSIX ERE engine (leftmost-longest match; escapes and bracket
+  classes follow onetrueawk's tokenizer, including octal/hex escapes and
+  reversed-range behavior).
 - Byte-transparent strings, so field and I/O handling stay byte exact.
 - CLI (`moonawk`) and library API (`@moonawk.interpret`) on the same core.
 
@@ -75,10 +80,18 @@ list of known deviations.
 
 ## Limitations
 
-- Output pipes (`print | cmd`) and `system()` are not implemented.
-- `cmd | getline` runs on native targets only, buffering the whole command
-  output eagerly; wasm/js cannot spawn processes.
-- Exact error-message wording is not matched to onetrueawk.
+- Subprocess features (`print | cmd`, `cmd | getline`, `system()`) need a
+  native build. On wasm/wasm-gc/js, `system()` returns -1 and pipe
+  operations raise `command pipes are not supported on this target`,
+  because the sandbox has no process API.
+- `cmd | getline` captures the command's whole output before the first
+  record is read; there is no streaming from the child process.
+- Strings are byte-transparent (equivalent to `LC_ALL=C`): `length`,
+  `substr`, `index`, `.` and regexes work on bytes, so multi-byte UTF-8
+  text has no character-level semantics. The `T.utf`/`T.utfre` suites are
+  therefore not part of the passing set.
+- Exact error-message wording is not matched to onetrueawk
+  (`T.errmsg`/`T.lilly` are skipped).
 
 ## License
 
