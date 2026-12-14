@@ -27,6 +27,8 @@ priv struct Frame {
 priv struct RedirectBuf {
   content : StringBuilder
   append : Bool
+  /// Characters already copied to disk by an append-mode sync.
+  mut written : Int32
 }
 
 ///|
@@ -60,6 +62,7 @@ pub struct Interp {
   priv file_streams : Map[String, InputStream]
   priv pipe_streams : Map[String, InputStream]
   priv pipe_status : Map[String, Int32]
+  priv pipe_writers : Map[String, Int32]
   priv regex_cache : Map[String, Regex]
   priv mut arg_index : Int32
   priv mut stdin_override : String?
@@ -129,6 +132,7 @@ pub fn Interp::new(
     file_streams: Map([]),
     pipe_streams: Map([]),
     pipe_status: Map([]),
+    pipe_writers: Map([]),
     regex_cache: Map([]),
     arg_index: 1,
     stdin_override: None,
@@ -1028,6 +1032,9 @@ fn Interp::exec_getline(
     }
     GPipe(expr) => {
       let cmd = self.eval(expr).to_str(self.convfmt())
+      if cmd == "" {
+        raise AwkError("null file name in print or getline")
+      }
       if !self.pipe_streams.contains(cmd) {
         let (data, status) = read_command_bytes(cmd)
         self.pipe_status.set(cmd, status)
@@ -1085,8 +1092,12 @@ fn Interp::getline_main(self : Interp) -> String? raise AwkError {
 ///|
 fn Interp::getline_file(
   self : Interp,
-  name : String,
+  file_name : String,
 ) -> (Bool, String?) raise AwkError {
+  if file_name == "" {
+    raise AwkError("null file name in print or getline")
+  }
+  let name = if file_name == "/dev/stdin" { "-" } else { file_name }
   if name != "-" && !@fs.path_exists(name) {
     return (false, None)
   }
@@ -1388,6 +1399,17 @@ fn parse_assignment(arg : String) -> (String, String)? {
 }
 
 ///|
+fn Interp::flush_stdout(self : Interp) -> Unit raise AwkError {
+  if !self.out_buf.is_empty() {
+    let text = self.out_buf.to_string()
+    self.out_buf.reset()
+    if !write_stdout_text(text) {
+      raise AwkError("write error on stdout")
+    }
+  }
+}
+
+///|
 fn Interp::output_redirected(
   self : Interp,
   redir : Redirect?,
@@ -1397,67 +1419,183 @@ fn Interp::output_redirected(
     None => self.out_buf.write_string(text)
     Some(RFile(expr)) => {
       let name = self.eval(expr).to_str(self.convfmt())
-      self.write_file_target(name, text, false)
+      self.write_named_target(name, text, false)
     }
     Some(RAppend(expr)) => {
       let name = self.eval(expr).to_str(self.convfmt())
-      self.write_file_target(name, text, true)
+      self.write_named_target(name, text, true)
     }
-    Some(RPipe(_)) => raise AwkError("output pipes are not supported yet")
+    Some(RPipe(expr)) => {
+      let name = self.eval(expr).to_str(self.convfmt())
+      self.write_pipe_target(name, text)
+    }
   }
 }
 
 ///|
+/// Output to `name`: /dev/stdout and /dev/stderr are the process streams,
+/// any other name is a regular file kept open until close() or exit.
+fn Interp::write_named_target(
+  self : Interp,
+  name : String,
+  text : String,
+  append : Bool,
+) -> Unit raise AwkError {
+  if name == "" {
+    raise AwkError("null file name in print or getline")
+  }
+  if name == "/dev/stdout" {
+    self.out_buf.write_string(text)
+    return
+  }
+  if name == "/dev/stderr" {
+    if !write_stderr_text(text) {
+      raise AwkError("write error on /dev/stderr")
+    }
+    return
+  }
+  self.write_file_target(name, text, append)
+}
+
+///|
+/// Like onetrueawk, every redirected print is flushed through to the file,
+/// so a command or getline that reads the file afterwards sees the data.
 fn Interp::write_file_target(
   self : Interp,
   name : String,
   text : String,
   append : Bool,
-) -> Unit {
+) -> Unit raise AwkError {
   match self.redirs.get(name) {
-    Some(buf) => buf.content.write_string(text)
+    Some(buf) => {
+      buf.content.write_string(text)
+      sync_redirect(name, buf)
+    }
     None => {
-      let buf : RedirectBuf = { content: StringBuilder(), append, }
+      self.flush_stdout()
+      let buf : RedirectBuf = { content: StringBuilder(), append, written: 0, }
       buf.content.write_string(text)
       self.redirs.set(name, buf)
+      sync_redirect(name, buf)
     }
   }
 }
 
 ///|
-fn Interp::flush_redirect(self : Interp, name : String) -> Unit raise AwkError {
-  match self.redirs.get(name) {
-    None => ()
-    Some(buf) => {
-      let text = buf.content.to_string()
-      try {
-        if buf.append {
-          let existing = if @fs.path_exists(name) {
-            bytes_to_string(@fs.read_file_to_bytes(name))
-          } else {
-            ""
-          }
-          @fs.write_bytes_to_file(name, string_to_bytes(existing + text))
-        } else {
-          @fs.write_bytes_to_file(name, string_to_bytes(text))
-        }
-      } catch {
-        @fs.IOError(msg) => raise AwkError("can't write file '\{name}': \{msg}")
+fn Interp::write_pipe_target(
+  self : Interp,
+  name : String,
+  text : String,
+) -> Unit raise AwkError {
+  if name == "" {
+    raise AwkError("null file name in print or getline")
+  }
+  let id = match self.pipe_writers.get(name) {
+    Some(id) => id
+    None => {
+      self.flush_stdout()
+      let id = open_command_writer(name)
+      self.pipe_writers.set(name, id)
+      id
+    }
+  }
+  if !write_command_writer(id, text) {
+    raise AwkError("write error on \{name}")
+  }
+}
+
+///|
+fn sync_redirect(name : String, buf : RedirectBuf) -> Unit raise AwkError {
+  let all = buf.content.to_string()
+  let total = all.to_array().length()
+  try {
+    if buf.append {
+      if buf.written >= total {
+        return
       }
-      self.redirs.remove(name) |> ignore
+      let tail = String::from_array(all.to_array()[buf.written:total])
+      let existing = if @fs.path_exists(name) {
+        bytes_to_string(@fs.read_file_to_bytes(name))
+      } else {
+        ""
+      }
+      @fs.write_bytes_to_file(name, string_to_bytes(existing + tail))
+    } else {
+      @fs.write_bytes_to_file(name, string_to_bytes(all))
     }
+  } catch {
+    @fs.IOError(msg) => raise AwkError("can't write file '\{name}': \{msg}")
   }
+  buf.written = total
 }
 
 ///|
-fn Interp::flush_all(self : Interp) -> Unit raise AwkError {
+/// fflush(name): flushes an open target; data is already on disk or in the
+/// pipe, so this only reports whether the name is open.
+fn Interp::flush_target(self : Interp, name : String) -> Bool {
+  if name == "/dev/stdout" {
+    self.flush_stdout() catch {
+      _ => return false
+    }
+    return true
+  }
+  if name == "/dev/stderr" {
+    return true
+  }
+  if self.redirs.contains(name) ||
+    self.pipe_writers.contains(name) ||
+    self.file_streams.contains(name) ||
+    self.pipe_streams.contains(name) {
+    match self.redirs.get(name) {
+      Some(buf) => sync_redirect(name, buf) catch { _ => return false }
+      None => ()
+    }
+    return true
+  }
+  false
+}
+
+///|
+fn Interp::flush_files(self : Interp) -> Unit raise AwkError {
   let names : Array[String] = []
   for k, _ in self.redirs {
     names.push(k)
   }
   let mut i = 0
   while i < names.length() {
-    self.flush_redirect(names[i])
+    match self.redirs.get(names[i]) {
+      Some(buf) => sync_redirect(names[i], buf)
+      None => ()
+    }
+    i = i + 1
+  }
+}
+
+///|
+/// fflush() / fflush(""): flushes stdout and every open output.
+fn Interp::flush_all(self : Interp) -> Unit raise AwkError {
+  self.flush_stdout()
+  self.flush_files()
+}
+
+///|
+/// End of program: waits for every `print | cmd` command to finish.
+fn Interp::close_pipes(self : Interp) -> Unit {
+  let cmds : Array[String] = []
+  for k, _ in self.pipe_writers {
+    cmds.push(k)
+  }
+  let mut i = 0
+  while i < cmds.length() {
+    let cmd = cmds[i]
+    let rc = match self.pipe_writers.get(cmd) {
+      Some(id) => close_command_writer(id)
+      None => 0
+    }
+    self.pipe_writers.remove(cmd) |> ignore
+    if rc == -1 {
+      eprintln("moonawk: warning: i/o error occurred while closing \{cmd}")
+    }
     i = i + 1
   }
 }
@@ -1465,12 +1603,28 @@ fn Interp::flush_all(self : Interp) -> Unit raise AwkError {
 ///|
 fn Interp::close_target(self : Interp, name : String) -> Int32 raise AwkError {
   let mut known = false
+  let mut failed = false
   if self.redirs.contains(name) {
-    self.flush_redirect(name)
+    match self.redirs.get(name) {
+      Some(buf) => sync_redirect(name, buf)
+      None => ()
+    }
+    self.redirs.remove(name) |> ignore
     known = true
   }
   if self.file_streams.contains(name) {
     self.file_streams.remove(name) |> ignore
+    known = true
+  }
+  if self.pipe_writers.contains(name) {
+    let id = match self.pipe_writers.get(name) {
+      Some(id) => id
+      None => -1
+    }
+    self.pipe_writers.remove(name) |> ignore
+    if close_command_writer(id) == -1 {
+      failed = true
+    }
     known = true
   }
   if self.pipe_streams.contains(name) {
@@ -1480,12 +1634,18 @@ fn Interp::close_target(self : Interp, name : String) -> Int32 raise AwkError {
       None => 0
     }
     self.pipe_status.remove(name) |> ignore
-    return status
+    if status == -1 {
+      failed = true
+    }
+    known = true
   }
-  if known {
-    0
-  } else {
+  if name == "/dev/stdout" || name == "/dev/stderr" || name == "/dev/stdin" {
+    known = true
+  }
+  if failed || !known {
     -1
+  } else {
+    0
   }
 }
 
@@ -1597,7 +1757,8 @@ pub fn Interp::run(self : Interp) -> Unit raise AwkError {
     ReturnSignal(_) => raise AwkError("return outside of function")
     e => raise e
   }
-  self.flush_all()
+  self.close_pipes()
+  self.flush_files()
 }
 
 ///|

@@ -12,6 +12,47 @@ pub fn read_command_bytes(_cmd : String) -> (Bytes, Int32) raise AwkError {
 }
 
 ///|
+pub fn open_command_writer(_cmd : String) -> Int32 raise AwkError {
+  raise AwkError("command pipes are not supported on this target")
+}
+
+///|
+pub fn write_command_writer(_id : Int32, _text : String) -> Bool {
+  false
+}
+
+///|
+pub fn close_command_writer(_id : Int32) -> Int32 {
+  -1
+}
+
+///|
+/// This target cannot spawn processes, so system(3) "fails" like on a host
+/// without a shell: AWK sees -1.
+pub fn run_system_command(_cmd : String) -> Int32 {
+  -1
+}
+
+///|
+/// Writes to standard error; hosts without /dev/stderr fall back to eprintln.
+pub fn write_stderr_text(text : String) -> Bool {
+  if text.length() == 0 {
+    return true
+  }
+  @fs.write_bytes_to_file("/dev/stderr", string_to_bytes(text)) catch {
+    @fs.IOError(_) => {
+      let n = text.length()
+      if n > 0 && text.code_unit_at(n - 1) == '\n' {
+        eprintln(text[:n - 1].to_owned())
+      } else {
+        eprintln(text)
+      }
+    }
+  }
+  true
+}
+
+///|
 /// Writes the interpreter's output; hosts without /dev/stdout fall back to
 /// the print builtin. Write errors are not observable on this target.
 pub fn write_stdout_text(text : String) -> Bool {

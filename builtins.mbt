@@ -149,23 +149,25 @@ fn Interp::call_builtin(
     "srand" => VNum(self.set_seed(args))
     "tolower" => VStr(case_convert(self.arg_str(args, 0), false))
     "toupper" => VStr(case_convert(self.arg_str(args, 0), true))
-    "system" => raise AwkError("system() is not supported yet")
+    "system" => {
+      let cmd = self.arg_str(args, 0)
+      self.flush_stdout()
+      VNum(run_system_command(cmd).to_double())
+    }
     "close" => {
       let target = self.arg_str(args, 0)
       VNum(self.close_target(target).to_double())
     }
     "fflush" => {
-      if args.length() > 0 {
-        let target = self.arg_str(args, 0)
-        if target == "" {
-          self.flush_all()
-        } else {
-          self.flush_redirect(target)
-        }
-      } else {
+      let target = if args.length() > 0 { self.arg_str(args, 0) } else { "" }
+      if target == "" {
         self.flush_all()
+        VNum(0.0)
+      } else if self.flush_target(target) {
+        VNum(0.0)
+      } else {
+        VNum(-1.0)
       }
-      VNum(0.0)
     }
     _ => raise AwkError("calling undefined function \{name}")
   }

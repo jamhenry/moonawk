@@ -50,15 +50,16 @@ MOONBIT_FFI_EXPORT int32_t moonawk_write_stdout(uint8_t *buf, int32_t len) {
   return ferror(stdout) ? -1 : 0;
 }
 
-// Input command pipes for `cmd | getline`. The awk side reads the whole
-// command output eagerly, mirroring the file streams, and close(cmd)
-// reports the command's exit status.
+// Command pipes: `cmd | getline` reads through "r" handles, `print | cmd`
+// writes through "w" handles. The awk side reads input commands eagerly
+// (mirroring the file streams); close() follows onetrueawk: 0 on success,
+// -1 when pclose() fails.
 
 #define MOONAWK_CMD_SLOTS 8
 
 static FILE *moonawk_cmds[MOONAWK_CMD_SLOTS];
 
-MOONBIT_FFI_EXPORT int32_t moonawk_cmd_open(uint8_t *cmd, int32_t len) {
+static int32_t moonawk_cmd_open(uint8_t *cmd, int32_t len, const char *mode) {
   int i;
   FILE *fp;
   char *text;
@@ -73,12 +74,20 @@ MOONBIT_FFI_EXPORT int32_t moonawk_cmd_open(uint8_t *cmd, int32_t len) {
     return -1;
   memcpy(text, cmd, (size_t)len);
   text[len] = '\0';
-  fp = moonawk_popen(text, "r");
+  fp = moonawk_popen(text, mode);
   free(text);
   if (fp == NULL)
     return -1;
   moonawk_cmds[i] = fp;
   return i;
+}
+
+MOONBIT_FFI_EXPORT int32_t moonawk_cmd_open(uint8_t *cmd, int32_t len) {
+  return moonawk_cmd_open(cmd, len, "r");
+}
+
+MOONBIT_FFI_EXPORT int32_t moonawk_cmd_open_w(uint8_t *cmd, int32_t len) {
+  return moonawk_cmd_open(cmd, len, "w");
 }
 
 MOONBIT_FFI_EXPORT int32_t moonawk_cmd_read(int32_t id, uint8_t *buf,
@@ -108,4 +117,64 @@ MOONBIT_FFI_EXPORT int32_t moonawk_cmd_close(int32_t id) {
 #else
   return WIFEXITED(status) ? WEXITSTATUS(status) : status;
 #endif
+}
+
+MOONBIT_FFI_EXPORT int32_t moonawk_cmd_write(int32_t id, uint8_t *buf,
+                                             int32_t len) {
+  FILE *fp;
+  if (id < 0 || id >= MOONAWK_CMD_SLOTS || moonawk_cmds[id] == NULL)
+    return -1;
+  fp = moonawk_cmds[id];
+  if (len > 0)
+    fwrite(buf, 1, (size_t)len, fp);
+  fflush(fp);
+  return ferror(fp) ? -1 : 0;
+}
+
+MOONBIT_FFI_EXPORT int32_t moonawk_cmd_close_w(int32_t id) {
+  int status;
+  if (id < 0 || id >= MOONAWK_CMD_SLOTS || moonawk_cmds[id] == NULL)
+    return -1;
+  status = moonawk_pclose(moonawk_cmds[id]);
+  moonawk_cmds[id] = NULL;
+  return status == -1 ? -1 : 0;
+}
+
+// system(): returns the command's exit status like onetrueawk, WTERMSIG+256
+// (plus 256 for a core dump) on a signal death, -1 when system(3) fails.
+MOONBIT_FFI_EXPORT int32_t moonawk_system(uint8_t *cmd, int32_t len) {
+  char *text;
+  int status;
+  text = (char *)malloc((size_t)len + 1);
+  if (text == NULL)
+    return -1;
+  memcpy(text, cmd, (size_t)len);
+  text[len] = '\0';
+  fflush(stdout);
+  status = system(text);
+  free(text);
+#ifdef _WIN32
+  return status;
+#else
+  if (status == -1)
+    return -1;
+  if (WIFEXITED(status))
+    return WEXITSTATUS(status);
+  if (WIFSIGNALED(status)) {
+    int estatus = WTERMSIG(status) + 256;
+#ifdef WCOREDUMP
+    if (WCOREDUMP(status))
+      estatus += 256;
+#endif
+    return estatus;
+  }
+  return 0;
+#endif
+}
+
+// `print > "/dev/stderr"`.
+MOONBIT_FFI_EXPORT int32_t moonawk_write_stderr(uint8_t *buf, int32_t len) {
+  fwrite(buf, 1, (size_t)len, stderr);
+  fflush(stderr);
+  return ferror(stderr) ? -1 : 0;
 }

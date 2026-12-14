@@ -12,16 +12,16 @@
 # Environment:
 #   REF_AWK  reference awk binary (default: original-awk)
 #   SKIP     space separated T.* tests to skip
-#            (default: suites that need pipes, system(), -safe or 8-bit locale)
+#            (default: suites whose fixtures hardcode the onetrueawk build
+#            path, or need gawk extensions, -safe or an 8-bit locale)
 
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
 awk_bin=${1:-${MOONAWK:-}}
 ref_awk=${REF_AWK:-original-awk}
-skip=${SKIP:-T.csv T.errmsg T.system T.close T.redir T.getline T.expr T.re T.lilly T.sub T.utf T.utfre T.gawk T.latin1}
-# Subtests of T.arnold that need system() or pipes.
-export ARNOLD_SKIP=${ARNOLD_SKIP:-space system-status}
+skip=${SKIP:-T.csv T.errmsg T.expr T.re T.lilly T.sub T.utf T.utfre T.gawk T.latin1}
+export ARNOLD_SKIP=${ARNOLD_SKIP:-}
 
 if [ -z "$awk_bin" ]; then
   echo "usage: $0 path/to/moonawk" >&2
@@ -60,10 +60,10 @@ cc echo.c -o echo || {
   exit 2
 }
 
-# Regression subsets: skip cases that need pipes/system()/rand() or
-# depend on hash iteration order (t.in2, t.intest2 print for-in order).
-tlist=$(ls t.* | grep -v -x -e t.in -e t.in1 -e t.pipe -e t.randk -e t.in2 -e t.intest2)
-plist=$(ls p.* | grep -v -x -e p.43 -e p.48 -e p.48b -e p.49 -e p.50)
+# Regression subsets: skip cases whose C rand() sequence or for-in order
+# depends on the implementation (t.randk p.48b, p.43 t.in2 t.intest2).
+tlist=$(ls t.* | grep -v -x -e t.randk -e t.in2 -e t.intest2)
+plist=$(ls p.* | grep -v -x -e p.43 -e p.48b)
 
 pass=0
 fail=0
