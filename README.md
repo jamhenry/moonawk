@@ -131,3 +131,7 @@ Software Foundation copyright, `beebe/Makefile` declares GPL-2.0-or-later)
 and ships with the full GPLv2 text in `conformance/testdir/LICENSE.GPL-2.0`
 and `beebe/COPYING` inside the archive. See `THIRD_PARTY_NOTICES.md` for
 details.
+
+Release `0.1.0` on mooncakes.io was packaged before the GPLv2 text for
+`beebe.tar` was added and is superseded by `0.1.1`; use `0.1.1` or later,
+which ships the license text and notices.
