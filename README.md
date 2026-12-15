@@ -123,5 +123,11 @@ list of known deviations.
 
 ## License
 
-Apache-2.0. The vendored test corpus originates from The One True Awk and
-keeps its Lucent permissive license; see `conformance/testdir/LICENSE.onetrueawk`.
+MoonAWK is released under Apache-2.0; see `LICENSE`. The vendored test corpus
+in `conformance/testdir/` comes from The One True Awk and keeps its Lucent
+permissive license (`conformance/testdir/LICENSE.onetrueawk`), with one
+exception: `conformance/testdir/beebe.tar` is the GNU Awk test suite (Free
+Software Foundation copyright, `beebe/Makefile` declares GPL-2.0-or-later)
+and ships with the full GPLv2 text in `conformance/testdir/LICENSE.GPL-2.0`
+and `beebe/COPYING` inside the archive. See `THIRD_PARTY_NOTICES.md` for
+details.

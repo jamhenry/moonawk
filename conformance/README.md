@@ -2,8 +2,16 @@
 
 The `testdir/` directory vendors the test suite of
 [The One True Awk](https://github.com/onetrueawk/awk) (commit
-`72e9b56caddb4a6f8d1405315a5183c26b8650a4`, 2026-11-06). They are distributed
-under the Lucent permissive license; see `testdir/LICENSE.onetrueawk`.
+`72e9b56caddb4a6f8d1405315a5183c26b8650a4`, 2026-11-06). Those files are
+distributed under the Lucent permissive license; see
+`testdir/LICENSE.onetrueawk`.
+
+One fixture is not covered by that license: `testdir/beebe.tar` is the GNU Awk
+test suite contributed by Nelson H. F. Beebe. Its `beebe/Makefile` carries a
+Free Software Foundation copyright and declares GPL-2.0-or-later. The full
+GPLv2 text ships in `testdir/LICENSE.GPL-2.0` and as `beebe/COPYING` inside
+the archive; see `../THIRD_PARTY_NOTICES.md`. The `T.beebe` suite unpacks and
+runs it.
 
 Local modifications, kept deliberately small:
 
@@ -11,6 +19,8 @@ Local modifications, kept deliberately small:
   supports `ARNOLD_SKIP` to omit individual fixtures. The harness points it
   at the implementation under test; `ARNOLD_SKIP` defaults to empty, so all
   fixtures run.
+- `beebe.tar` has `beebe/COPYING` (the GPLv2 text) added; no test file was
+  changed.
 
 Excluded from the vendor:
 
