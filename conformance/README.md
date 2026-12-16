@@ -64,8 +64,8 @@ Native builds implement the POSIX subprocess features:
 - `system()` returns the command's exit status, with onetrueawk's
   `256 + signal` convention for signal deaths and -1 when `system(3)` fails;
 - `getline < file`, `> file`, `>> file` and the `/dev/stdout`,
-  `/dev/stderr`, `/dev/stdin` streams are handled by the same byte-level
-  I/O layer.
+  `/dev/stderr`, `/dev/stdin` streams are handled by the same UTF-8 I/O
+  layer.
 
 The wasm/wasm-gc/js targets have no process API: there `system()` returns -1
 and pipe operations raise
@@ -73,22 +73,28 @@ and pipe operations raise
 
 ## Skips
 
-By default the harness leaves out seven `T.*` suites that fall outside the
-POSIX scope or the byte-transparent string model:
+By default the harness leaves out five `T.*` suites that fall outside the
+POSIX scope:
 
 - `T.csv` — gawk's non-POSIX CSV mode;
 - `T.errmsg` — asserts exact error-message wording;
 - `T.lilly` — diffs syntax-diagnostic wording against the awk on `PATH`;
 - `T.gawk` — gawk-adapted expectations;
-- `T.utf`, `T.utfre` — multi-byte character-level semantics; MoonAWK
-  strings are byte-transparent (`LC_ALL=C` semantics);
 - `T.latin1` — 8-bit Latin-1 locale.
+
+Strings use UTF-8 character semantics under the pinned `LC_ALL=C.UTF-8`
+locale: `length`, `substr`, `index`, `match`/`RSTART`/`RLENGTH`, regex `.`,
+bracket ranges, `split` with `FS=""`, `printf` widths and precision, `%c`,
+and `toupper`/`tolower` count code points, not bytes. Ill-formed UTF-8 bytes
+each count as one character and round-trip unchanged through I/O, matching
+onetrueawk's `u8_rune()`; the `T.utf`, `T.utfre` and `T.utf8bad` suites all
+run and pass.
 
 Everything else runs and is compared byte for byte against the reference
 awk, including the self-checking `T.expr`, `T.re`, `T.sub`, `T.system`,
 `T.close`, `T.redir` and `T.getline` suites and the pipe/system-dependent
 `t.in`, `t.in1`, `t.pipe`, `p.48`, `p.49`, `p.50` regression programs:
-29 of 29 suites pass on Linux native.
+31 of 31 suites pass on Linux native.
 
 Two regression cases are excluded for reasons the standard leaves
 unspecified, not because of missing features:

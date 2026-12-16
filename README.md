@@ -8,13 +8,13 @@ conformance testing against [The One True Awk](https://github.com/onetrueawk/awk
 > engine, the full builtin set including `printf` formats, I/O redirection
 > (`>`, `>>`, `<`), every POSIX form of `getline`, output pipes
 > (`print | cmd`), `close()`, `fflush()` and `system()` (subprocesses on
-> native targets), a CLI and an embeddable library API. CI runs 96 unit
+> native targets), a CLI and an embeddable library API. CI runs 101 unit
 > tests on wasm/wasm-gc/js/native and a differential conformance suite
-> against `original-awk`: 29 of 29 suites pass byte for byte (the skipped
-> suites and the reasons are listed in
+> against `original-awk`: 31 of 31 suites pass byte for byte, including
+> `T.utf`, `T.utfre` and `T.utf8bad` for UTF-8 character semantics (the
+> skipped suites and the reasons are listed in
 > [conformance/README.md](conformance/README.md)). gawk extensions
-> (`gensub`, `FPAT`, coprocesses, CSV mode, ...) and multi-byte character
-> semantics are out of scope.
+> (`gensub`, `FPAT`, coprocesses, CSV mode, ...) are out of scope.
 
 ## Why
 
@@ -37,7 +37,12 @@ conformance evidence against The One True Awk's own test suite.
 - Own POSIX ERE engine (leftmost-longest match; escapes and bracket
   classes follow onetrueawk's tokenizer, including octal/hex escapes and
   reversed-range behavior).
-- Byte-transparent strings, so field and I/O handling stay byte exact.
+- UTF-8 character strings: I/O decodes UTF-8 at the boundary and encodes on
+  output, while ill-formed bytes count as one character each and round-trip
+  unchanged (like onetrueawk's `u8_rune()`). `length`, `substr`, `index`,
+  `match`/`RSTART`/`RLENGTH`, regex `.` and bracket ranges, `split` with
+  `FS=""`, `printf` widths/precision and `%c`, and `toupper`/`tolower` work
+  on characters, not bytes.
 - CLI (`moonawk`) and library API (`@moonawk.interpret`) on the same core.
 
 ## Layout
@@ -48,8 +53,8 @@ ast.mbt, parser.mbt    AST and recursive-descent parser
 value.mbt, interp.mbt  runtime values and evaluator
 fmt.mbt                printf engine (also CONVFMT/OFMT)
 regex.mbt              POSIX ERE engine
-builtins.mbt           builtin functions
-byteio.mbt, stdin_*    byte-transparent I/O adapters per target
+builtins.mbt, case.mbt  builtin functions and Unicode case mapping
+byteio.mbt, stdin_*    UTF-8 I/O codecs and stdin adapters per target
 cmd/main               CLI entry point
 examples/              runnable scenarios from the project pitch
 conformance/           vendored onetrueawk test suite and differential runner
@@ -105,10 +110,10 @@ list of known deviations.
   because the sandbox has no process API.
 - `cmd | getline` captures the command's whole output before the first
   record is read; there is no streaming from the child process.
-- Strings are byte-transparent (equivalent to `LC_ALL=C`): `length`,
-  `substr`, `index`, `.` and regexes work on bytes, so multi-byte UTF-8
-  text has no character-level semantics. The `T.utf`/`T.utfre` suites are
-  therefore not part of the passing set.
+- Locale handling is fixed to UTF-8: strings always use UTF-8 character
+  semantics (matching the `LC_ALL=C.UTF-8` conformance run), `toupper` and
+  `tolower` apply built-in Unicode simple case mappings, and legacy 8-bit
+  locales such as Latin-1 are not supported (`T.latin1` is skipped).
 - Exact error-message wording is not matched to onetrueawk
   (`T.errmsg`/`T.lilly` are skipped).
 - On wasm/wasm-gc/js builds, standard input (no file operands, `-f -`,

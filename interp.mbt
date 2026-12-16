@@ -1315,12 +1315,12 @@ fn Interp::read_stdin(self : Interp) -> String raise AwkError {
 fn decode_cmdline_escapes(s : String) -> String {
   let cs = s.to_array()
   let n = cs.length()
-  let sb = StringBuilder()
+  let bs : Array[Byte] = []
   let mut i = 0
   while i < n {
     let c = cs[i]
     if c != '\\' || i + 1 >= n {
-      sb.write_char(c)
+      push_utf8_bytes(bs, c.to_int())
       i = i + 1
       continue
     }
@@ -1336,7 +1336,7 @@ fn decode_cmdline_escapes(s : String) -> String {
         value = value * 8 + (d.to_int() - 48)
         digits = digits + 1
       }
-      sb.write_char(value.unsafe_to_char())
+      bs.push((value & 255).to_byte())
       i = i + 1 + digits
     } else if e == 'x' && i + 2 < n && hex_digit_value(cs[i + 2]) >= 0 {
       let mut value = 0
@@ -1349,7 +1349,7 @@ fn decode_cmdline_escapes(s : String) -> String {
         value = value * 16 + d
         digits = digits + 1
       }
-      sb.write_char(value.unsafe_to_char())
+      bs.push((value & 255).to_byte())
       i = i + 2 + digits
     } else {
       let decoded = match e {
@@ -1365,11 +1365,11 @@ fn decode_cmdline_escapes(s : String) -> String {
         '/' => '/'
         _ => e
       }
-      sb.write_char(decoded)
+      push_utf8_bytes(bs, decoded.to_int())
       i = i + 2
     }
   }
-  sb.to_string()
+  bytes_to_string(Bytes::from_array(bs))
 }
 
 ///|

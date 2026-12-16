@@ -495,15 +495,15 @@ fn Lexer::scan_string(
   line_start : Int32,
 ) -> Token {
   self.pos = self.pos + 1 // opening quote
-  let buf = StringBuilder()
+  let bs : Array[Byte] = []
   while !self.at_end() {
     let c = self.chars[self.pos]
     self.pos = self.pos + 1
     if c == '"' {
-      // onetrueawk strings are C strings, so a NUL escape truncates the
-      // literal: "hello\x000A" is just "hello".
+      // onetrueawk builds the literal as raw bytes, so escapes combine with
+      // each other and with literal UTF-8 text; a NUL truncates the result.
       return self.emit(
-        Str(truncate_at_nul(buf.to_string())),
+        Str(truncate_at_nul(bytes_to_string(Bytes::from_array(bs)))),
         start,
         line,
         line_start,
@@ -521,16 +521,16 @@ fn Lexer::scan_string(
       let esc = self.chars[self.pos]
       self.pos = self.pos + 1
       match esc {
-        'n' => buf.write_char('\n')
-        't' => buf.write_char('\t')
-        'r' => buf.write_char('\r')
-        'b' => buf.write_char('\u{8}')
-        'f' => buf.write_char('\u{C}')
-        'v' => buf.write_char('\u{B}')
-        'a' => buf.write_char('\u{7}')
-        '"' => buf.write_char('"')
-        '\\' => buf.write_char('\\')
-        '/' => buf.write_char('/')
+        'n' => bs.push((10).to_byte())
+        't' => bs.push((9).to_byte())
+        'r' => bs.push((13).to_byte())
+        'b' => bs.push((8).to_byte())
+        'f' => bs.push((12).to_byte())
+        'v' => bs.push((11).to_byte())
+        'a' => bs.push((7).to_byte())
+        '"' => bs.push((34).to_byte())
+        '\\' => bs.push((92).to_byte())
+        '/' => bs.push((47).to_byte())
         '0'..<='7' => {
           let mut code = esc.to_int() - 48
           let mut k = 1
@@ -544,7 +544,7 @@ fn Lexer::scan_string(
               break
             }
           }
-          buf.write_char(code.unsafe_to_char())
+          bs.push((code & 255).to_byte())
         }
         'x' =>
           if !self.at_end() && hex_value(self.chars[self.pos]) >= 0 {
@@ -559,9 +559,9 @@ fn Lexer::scan_string(
               self.pos = self.pos + 1
               k = k + 1
             }
-            buf.write_char(code.unsafe_to_char())
+            bs.push((code & 255).to_byte())
           } else {
-            buf.write_char('x')
+            bs.push((120).to_byte())
           }
         'u' => {
           let mut code = 0
@@ -575,16 +575,16 @@ fn Lexer::scan_string(
             self.pos = self.pos + 1
             k = k + 1
           }
-          buf.write_string(utf8_bytes_string(code))
+          push_runetochar(bs, code)
         }
         '\n' => {
           self.line = self.line + 1
           self.line_start = self.pos
         }
-        _ => buf.write_char(esc)
+        _ => push_utf8_bytes(bs, esc.to_int())
       }
     } else {
-      buf.write_char(c)
+      push_utf8_bytes(bs, c.to_int())
     }
   }
   self.emit(Invalid("non-terminated string"), start, line, line_start)

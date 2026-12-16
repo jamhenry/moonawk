@@ -81,11 +81,12 @@ extern "C" fn cmd_close_ffi(id : Int32) -> Int32 = "moonawk_cmd_close"
 
 ///|
 fn string_to_byte_array(s : String) -> FixedArray[Byte] {
-  let cs = s.to_array()
-  let out : FixedArray[Byte] = FixedArray::make(cs.length(), 0)
+  let bytes = string_to_bytes(s)
+  let n = bytes.length()
+  let out : FixedArray[Byte] = FixedArray::make(n, 0)
   let mut i = 0
-  while i < cs.length() {
-    out[i] = cs[i].to_int().to_byte()
+  while i < n {
+    out[i] = bytes[i]
     i = i + 1
   }
   out

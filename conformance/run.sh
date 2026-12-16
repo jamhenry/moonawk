@@ -13,15 +13,14 @@
 #   REF_AWK  reference awk binary (default: original-awk)
 #   SKIP     space separated T.* tests to skip
 #            (default: suites that need gawk extensions, assert exact
-#            diagnostics wording, or test the UTF-8 character-level and
-#            Latin-1 locale semantics)
+#            diagnostics wording, or test the Latin-1 locale)
 
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
 awk_bin=${1:-${MOONAWK:-}}
 ref_awk=${REF_AWK:-original-awk}
-skip=${SKIP:-T.csv T.errmsg T.lilly T.gawk T.utf T.utfre T.latin1}
+skip=${SKIP:-T.csv T.errmsg T.lilly T.gawk T.latin1}
 export ARNOLD_SKIP=${ARNOLD_SKIP:-}
 
 if [ -z "$awk_bin" ]; then

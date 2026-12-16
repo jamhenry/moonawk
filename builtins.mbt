@@ -259,7 +259,7 @@ fn Interp::builtin_index(
   let s = self.arg_str(args, 0).to_array()
   let t = self.arg_str(args, 1).to_array()
   if t.length() == 0 {
-    return VNum(1.0)
+    return VNum(if s.length() == 0 { 0.0 } else { 1.0 })
   }
   let mut i = 0
   while i + t.length() <= s.length() {
@@ -464,23 +464,4 @@ fn Interp::set_seed(self : Interp, args : Array[Expr]) -> Double raise AwkError 
   let bits = seed.to_int64().reinterpret_as_uint64()
   self.rng_state = if bits == 0UL { 0x9E3779B97F4A7C15UL } else { bits | 1UL }
   prev
-}
-
-///|
-fn case_convert(s : String, upper : Bool) -> String {
-  let chars = s.to_array()
-  let sb = StringBuilder()
-  let mut i = 0
-  while i < chars.length() {
-    let c = chars[i]
-    if upper && c >= 'a' && c <= 'z' {
-      sb.write_char((c.to_int() - 32).unsafe_to_char())
-    } else if !upper && c >= 'A' && c <= 'Z' {
-      sb.write_char((c.to_int() + 32).unsafe_to_char())
-    } else {
-      sb.write_char(c)
-    }
-    i = i + 1
-  }
-  sb.to_string()
 }

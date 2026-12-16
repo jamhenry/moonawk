@@ -22,9 +22,31 @@ fn usage_error(msg : String) -> Unit {
 }
 
 ///|
+fn push_utf8(bs : Array[Byte], c : Char) -> Unit {
+  let cp = c.to_int()
+  if cp < 0x80 {
+    bs.push(cp.to_byte())
+  } else if cp >= 0xDC80 && cp <= 0xDCFF {
+    bs.push((cp - 0xDC00).to_byte())
+  } else if cp <= 0x7FF {
+    bs.push((0xC0 | (cp >> 6)).to_byte())
+    bs.push((0x80 | (cp & 0x3F)).to_byte())
+  } else if cp <= 0xFFFF {
+    bs.push((0xE0 | (cp >> 12)).to_byte())
+    bs.push((0x80 | ((cp >> 6) & 0x3F)).to_byte())
+    bs.push((0x80 | (cp & 0x3F)).to_byte())
+  } else {
+    bs.push((0xF0 | (cp >> 18)).to_byte())
+    bs.push((0x80 | ((cp >> 12) & 0x3F)).to_byte())
+    bs.push((0x80 | ((cp >> 6) & 0x3F)).to_byte())
+    bs.push((0x80 | (cp & 0x3F)).to_byte())
+  }
+}
+
+///|
 fn unescape(s : String) -> String {
   let cs = s.to_array()
-  let sb = StringBuilder()
+  let bs : Array[Byte] = []
   let n = cs.length()
   let mut i = 0
   while i < n {
@@ -42,7 +64,7 @@ fn unescape(s : String) -> String {
           value = value * 8 + (d.to_int() - '0'.to_int())
           digits = digits + 1
         }
-        sb.write_char(value.unsafe_to_char())
+        bs.push((value & 255).to_byte())
         i = i + 1 + digits
       } else {
         let decoded = match e {
@@ -58,15 +80,15 @@ fn unescape(s : String) -> String {
           '/' => '/'
           _ => e
         }
-        sb.write_char(decoded)
+        push_utf8(bs, decoded)
         i = i + 2
       }
     } else {
-      sb.write_char(c)
+      push_utf8(bs, c)
       i = i + 1
     }
   }
-  sb.to_string()
+  @lib.bytes_to_string(Bytes::from_array(bs))
 }
 
 ///|

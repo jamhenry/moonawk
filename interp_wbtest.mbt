@@ -366,6 +366,14 @@ test "command-line assignment escapes" {
     run_awk_ops("BEGIN { getline; print x }", ["x=\\x41\\x42"], "go\n"),
     content="AB\n",
   )
+  inspect(
+    run_awk_ops(
+      "BEGIN { getline; print x, length(x) }",
+      ["x=\\303\\251"],
+      "go\n",
+    ),
+    content="é 1\n",
+  )
 }
 
 ///|
@@ -373,6 +381,14 @@ test "hex string escapes" {
   inspect(
     run_awk("BEGIN { print \"H\\x49\\x4a\\x4BL\" }", ""),
     content="HIJKL\n",
+  )
+  inspect(
+    run_awk("BEGIN { print \"\\303\\251\", length(\"\\303\\251\") }", ""),
+    content="é 1\n",
+  )
+  inspect(
+    run_awk("BEGIN { print length(\"\\u110000\"), length(\"\\ud800\") }", ""),
+    content="3 3\n",
   )
 }
 
