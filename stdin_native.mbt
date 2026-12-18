@@ -37,11 +37,6 @@ pub fn read_stdin_bytes() -> Bytes raise AwkError {
 }
 
 ///|
-fn read_stdin_raw() -> String raise AwkError {
-  bytes_to_string(read_stdin_bytes())
-}
-
-///|
 #borrow(cmd)
 extern "C" fn cmd_open_ffi(cmd : FixedArray[Byte], len : Int32) -> Int32 = "moonawk_cmd_open"
 
@@ -80,8 +75,8 @@ extern "C" fn cmd_read_chunk_ffi(
 extern "C" fn cmd_close_ffi(id : Int32) -> Int32 = "moonawk_cmd_close"
 
 ///|
-fn string_to_byte_array(s : String) -> FixedArray[Byte] {
-  let bytes = string_to_bytes(s)
+fn string_to_byte_array(s : String, locale : Locale) -> FixedArray[Byte] {
+  let bytes = locale.encode(s)
   let n = bytes.length()
   let out : FixedArray[Byte] = FixedArray::make(n, 0)
   let mut i = 0
@@ -95,8 +90,11 @@ fn string_to_byte_array(s : String) -> FixedArray[Byte] {
 ///|
 /// Runs `cmd` through the shell and captures its entire standard output,
 /// returning the bytes and the command's exit status.
-pub fn read_command_bytes(cmd : String) -> (Bytes, Int32) raise AwkError {
-  let cmd_bytes = string_to_byte_array(cmd)
+pub fn read_command_bytes(
+  cmd : String,
+  locale~ : Locale = Locale::c_utf8(),
+) -> (Bytes, Int32) raise AwkError {
+  let cmd_bytes = string_to_byte_array(cmd, locale)
   let id = cmd_open_ffi(cmd_bytes, cmd_bytes.length())
   if id < 0 {
     raise AwkError("can't open pipe '\{cmd}' for reading")
@@ -134,8 +132,11 @@ pub fn read_command_bytes(cmd : String) -> (Bytes, Int32) raise AwkError {
 
 ///|
 /// Starts `cmd` through the shell in write mode for `print | cmd`.
-pub fn open_command_writer(cmd : String) -> Int32 raise AwkError {
-  let cmd_bytes = string_to_byte_array(cmd)
+pub fn open_command_writer(
+  cmd : String,
+  locale~ : Locale = Locale::c_utf8(),
+) -> Int32 raise AwkError {
+  let cmd_bytes = string_to_byte_array(cmd, locale)
   let id = cmd_open_w_ffi(cmd_bytes, cmd_bytes.length())
   if id < 0 {
     raise AwkError("can't open file \{cmd}")
@@ -145,8 +146,12 @@ pub fn open_command_writer(cmd : String) -> Int32 raise AwkError {
 
 ///|
 /// Writes and flushes one batch of output to a `print | cmd` pipe.
-pub fn write_command_writer(id : Int32, text : String) -> Bool {
-  let text_bytes = string_to_byte_array(text)
+pub fn write_command_writer(
+  id : Int32,
+  text : String,
+  locale~ : Locale = Locale::c_utf8(),
+) -> Bool {
+  let text_bytes = string_to_byte_array(text, locale)
   cmd_write_ffi(id, text_bytes, text_bytes.length()) == 0
 }
 
@@ -159,15 +164,21 @@ pub fn close_command_writer(id : Int32) -> Int32 {
 ///|
 /// Runs `cmd` through the shell and reports the AWK-level status; -1 when
 /// system(3) itself fails.
-pub fn run_system_command(cmd : String) -> Int32 {
-  let cmd_bytes = string_to_byte_array(cmd)
+pub fn run_system_command(
+  cmd : String,
+  locale~ : Locale = Locale::c_utf8(),
+) -> Int32 {
+  let cmd_bytes = string_to_byte_array(cmd, locale)
   system_ffi(cmd_bytes, cmd_bytes.length())
 }
 
 ///|
 /// Writes bytes to standard error for `print > "/dev/stderr"`.
-pub fn write_stderr_text(text : String) -> Bool {
-  let text_bytes = string_to_byte_array(text)
+pub fn write_stderr_text(
+  text : String,
+  locale~ : Locale = Locale::c_utf8(),
+) -> Bool {
+  let text_bytes = string_to_byte_array(text, locale)
   write_stderr_ffi(text_bytes, text_bytes.length()) == 0
 }
 
@@ -178,8 +189,11 @@ extern "C" fn write_stdout_ffi(buf : FixedArray[Byte], len : Int32) -> Int32 = "
 ///|
 /// Writes the interpreter's output bytes to stdout; false on a C write
 /// error (closed pipe).
-pub fn write_stdout_text(text : String) -> Bool {
-  let bytes = string_to_bytes(text)
+pub fn write_stdout_text(
+  text : String,
+  locale~ : Locale = Locale::c_utf8(),
+) -> Bool {
+  let bytes = locale.encode(text)
   let n = bytes.length()
   if n == 0 {
     return true

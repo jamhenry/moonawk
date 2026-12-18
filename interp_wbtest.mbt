@@ -1,6 +1,6 @@
 ///|
 fn run_awk(prog : String, input : String) -> String {
-  interpret(prog, input) catch {
+  interpret_with_locale(prog, input, Locale::c_utf8()) catch {
     AwkError(msg) => "ERR: \{msg}"
     _ => "ERR: signal"
   }
@@ -343,7 +343,7 @@ fn run_awk_ops(
   let p = parse_program(prog) catch {
     ParseError(msg) => return "PARSE: \{msg}"
   }
-  let it = Interp::new(p, operands)
+  let it = Interp::new(p, operands, locale=Locale::c_utf8())
   it.set_stdin(input)
   it.run() catch {
     AwkError(msg) => return "ERR: \{msg}"

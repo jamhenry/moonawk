@@ -12,15 +12,15 @@
 # Environment:
 #   REF_AWK  reference awk binary (default: original-awk)
 #   SKIP     space separated T.* tests to skip
-#            (default: suites that need gawk extensions, assert exact
-#            diagnostics wording, or test the Latin-1 locale)
+#            (default: suites that need gawk extensions or assert exact
+#            diagnostics wording)
 
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
 awk_bin=${1:-${MOONAWK:-}}
 ref_awk=${REF_AWK:-original-awk}
-skip=${SKIP:-T.csv T.errmsg T.lilly T.gawk T.latin1}
+skip=${SKIP:-T.csv T.errmsg T.lilly T.gawk}
 export ARNOLD_SKIP=${ARNOLD_SKIP:-}
 
 if [ -z "$awk_bin" ]; then
@@ -124,9 +124,19 @@ for t in T.*; do
       continue
       ;;
   esac
-  oldawk=$ref_awk awk=$awk_bin sh "$t" >"$t.log" 2>&1
+  # T.latin1 exercises raw Latin-1 bytes, which require single-byte C
+  # locale semantics rather than the UTF-8 locale pinned above.
+  if [ "$t" = "T.latin1" ]; then
+    oldawk=$ref_awk awk=$awk_bin LC_ALL=C sh "$t" >"$t.log" 2>&1
+  else
+    oldawk=$ref_awk awk=$awk_bin sh "$t" >"$t.log" 2>&1
+  fi
   report "$t"
 done
+
+# Self-checking locale semantics suite (LC_CTYPE, LC_COLLATE, LC_NUMERIC).
+oldawk=$ref_awk awk=$awk_bin sh "$here/locale.sh" >"locale.log" 2>&1
+report locale.sh
 
 echo "----------------------------------------"
 echo "suites passed: $pass, failed: $fail"

@@ -6,7 +6,7 @@ fn Interp::arg_num(
   i : Int32,
 ) -> Double raise AwkError {
   if i < args.length() {
-    self.eval(args[i]).to_num()
+    self.eval(args[i]).to_num(radix=self.locale.radix)
   } else {
     0.0
   }
@@ -19,7 +19,7 @@ fn Interp::arg_str(
   i : Int32,
 ) -> String raise AwkError {
   if i < args.length() {
-    self.eval(args[i]).to_str(self.convfmt())
+    self.eval(args[i]).to_str(self.convfmt(), radix=self.locale.radix)
   } else {
     ""
   }
@@ -144,7 +144,7 @@ fn Interp::call_builtin(
         vals.push(self.eval(args[i]))
         i = i + 1
       }
-      VStr(format_values(fmt, vals, self.convfmt()))
+      VStr(format_values(fmt, vals, self.convfmt(), radix=self.locale.radix))
     }
     "sin" => VNum(@math.sin(self.arg_num(args, 0)))
     "cos" => VNum(@math.cos(self.arg_num(args, 0)))
@@ -163,12 +163,14 @@ fn Interp::call_builtin(
     "int" => VNum(self.arg_num(args, 0).trunc())
     "rand" => VNum(self.next_rand())
     "srand" => VNum(self.set_seed(args))
-    "tolower" => VStr(case_convert(self.arg_str(args, 0), false))
-    "toupper" => VStr(case_convert(self.arg_str(args, 0), true))
+    "tolower" =>
+      VStr(ctype_convert_case(self.locale.ctype, self.arg_str(args, 0), false))
+    "toupper" =>
+      VStr(ctype_convert_case(self.locale.ctype, self.arg_str(args, 0), true))
     "system" => {
       let cmd = self.arg_str(args, 0)
       self.flush_stdout()
-      VNum(run_system_command(cmd).to_double())
+      VNum(run_system_command(cmd, locale=self.locale).to_double())
     }
     "close" => {
       let target = self.arg_str(args, 0)
@@ -306,7 +308,7 @@ fn Interp::builtin_split(
   clear_array(m)
   let mut i = 0
   while i < pieces.length() {
-    m.set((i + 1).to_string(), v_input(pieces[i]))
+    m.set((i + 1).to_string(), v_input(pieces[i], radix=self.locale.radix))
     i = i + 1
   }
   VNum(pieces.length().to_double())
@@ -412,7 +414,7 @@ fn Interp::builtin_sub(
     EField(ENum(0.0))
   }
   let lv = self.resolve_lvalue(target)
-  let text = self.lvalue_get(lv).to_str(self.convfmt())
+  let text = self.lvalue_get(lv).to_str(self.convfmt(), radix=self.locale.radix)
   let (new_text, count) = substitute(text, re, repl, global)
   if count > 0 {
     self.lvalue_set(lv, VStr(new_text))
@@ -455,7 +457,7 @@ fn Interp::next_rand(self : Interp) -> Double {
 fn Interp::set_seed(self : Interp, args : Array[Expr]) -> Double raise AwkError {
   let prev = self.rand_seed
   let seed = if args.length() > 0 {
-    self.eval(args[0]).to_num()
+    self.eval(args[0]).to_num(radix=self.locale.radix)
   } else {
     // Like onetrueawk, srand() with no argument resets the seed to time(NULL).
     (@env.now() / 1000UL).to_double()

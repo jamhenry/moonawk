@@ -72,6 +72,7 @@ pub struct Interp {
   priv range_active : Array[Bool]
   priv mut rng_state : UInt64
   priv mut rand_seed : Double
+  priv locale : Locale
 }
 
 ///|
@@ -79,6 +80,7 @@ pub fn Interp::new(
   program : Program,
   operands : Array[String],
   argv0~ : String = "moonawk",
+  locale~ : Locale = Locale::from_env(),
 ) -> Interp {
   let globals : Map[String, Value] = Map([])
   globals.set("FS", VStr(" "))
@@ -142,6 +144,7 @@ pub fn Interp::new(
     range_active,
     rng_state: 0x9E3779B97F4A7C15UL,
     rand_seed: 1.0,
+    locale,
   }
 }
 
@@ -156,7 +159,7 @@ pub fn Interp::assign_global(
   name : String,
   text : String,
 ) -> Unit raise AwkError {
-  self.set_var(name, v_input(text))
+  self.set_var(name, v_input(text, radix=self.locale.radix))
 }
 
 ///|
@@ -172,7 +175,7 @@ pub fn Interp::exit_code(self : Interp) -> Int32 {
 ///|
 pub fn Interp::convfmt(self : Interp) -> String {
   match self.globals.get("CONVFMT") {
-    Some(v) => v.to_str("%.6g")
+    Some(v) => v.to_str("%.6g", radix=self.locale.radix)
     None => "%.6g"
   }
 }
@@ -180,7 +183,7 @@ pub fn Interp::convfmt(self : Interp) -> String {
 ///|
 pub fn Interp::ofmt(self : Interp) -> String {
   match self.globals.get("OFMT") {
-    Some(v) => v.to_str("%.6g")
+    Some(v) => v.to_str("%.6g", radix=self.locale.radix)
     None => "%.6g"
   }
 }
@@ -188,7 +191,7 @@ pub fn Interp::ofmt(self : Interp) -> String {
 ///|
 pub fn Interp::subsep(self : Interp) -> String {
   match self.globals.get("SUBSEP") {
-    Some(v) => v.to_str(self.convfmt())
+    Some(v) => v.to_str(self.convfmt(), radix=self.locale.radix)
     None => "\u{1C}"
   }
 }
@@ -200,7 +203,7 @@ fn Interp::get_global_str(
   default : String,
 ) -> String {
   match self.globals.get(name) {
-    Some(v) => v.to_str(self.convfmt())
+    Some(v) => v.to_str(self.convfmt(), radix=self.locale.radix)
     None => default
   }
 }
@@ -451,11 +454,11 @@ fn Interp::set_record(self : Interp, rec : String) -> Unit raise AwkError {
 fn Interp::get_field(self : Interp, n : Int32) -> Value raise AwkError {
   if n == 0 {
     self.ensure_record()
-    v_input(self.record)
+    v_input(self.record, radix=self.locale.radix)
   } else {
     self.ensure_fields()
     if n <= self.fields.length() {
-      v_input(self.fields[n - 1])
+      v_input(self.fields[n - 1], radix=self.locale.radix)
     } else {
       VStr("")
     }
@@ -472,13 +475,13 @@ fn Interp::set_field(
     raise AwkError("negative field index")
   }
   if n == 0 {
-    self.set_record(v.to_str(self.convfmt()))
+    self.set_record(v.to_str(self.convfmt(), radix=self.locale.radix))
   } else {
     self.ensure_fields()
     while self.fields.length() < n {
       self.fields.push("")
     }
-    self.fields[n - 1] = v.to_str(self.convfmt())
+    self.fields[n - 1] = v.to_str(self.convfmt(), radix=self.locale.radix)
     self.record_valid = false
     self.record_ofs = self.get_global_str("OFS", " ")
   }
@@ -486,7 +489,7 @@ fn Interp::set_field(
 
 ///|
 fn Interp::set_nf(self : Interp, v : Value) -> Unit raise AwkError {
-  let d = v.to_num()
+  let d = v.to_num(radix=self.locale.radix)
   if d < 0.0 {
     raise AwkError("negative value assigned to NF")
   }
@@ -511,7 +514,7 @@ fn Interp::subscript_key(
   let convfmt = self.convfmt()
   let subsep = self.subsep()
   if subs.length() == 1 {
-    return self.eval(subs[0]).to_str(convfmt)
+    return self.eval(subs[0]).to_str(convfmt, radix=self.locale.radix)
   }
   let sb = StringBuilder()
   let mut i = 0
@@ -519,7 +522,7 @@ fn Interp::subscript_key(
     if i > 0 {
       sb.write_string(subsep)
     }
-    sb.write_string(self.eval(subs[i]).to_str(convfmt))
+    sb.write_string(self.eval(subs[i]).to_str(convfmt, radix=self.locale.radix))
     i = i + 1
   }
   sb.to_string()
@@ -538,7 +541,7 @@ fn Interp::eval(self : Interp, e : Expr) -> Value raise AwkError {
     EVar(name) => self.get_var(name)
     EField(ix) => {
       let v = self.eval(ix)
-      let idx = v.to_num().to_int64()
+      let idx = v.to_num(radix=self.locale.radix).to_int64()
       if idx < 0L {
         raise AwkError("negative field index")
       }
@@ -559,15 +562,17 @@ fn Interp::eval(self : Interp, e : Expr) -> Value raise AwkError {
     EUnary(op, x) => {
       let v = self.eval(x)
       match op {
-        UNeg => VNum(-v.to_num())
-        UPos => VNum(v.to_num())
-        UNot => VNum(if v.is_true() { 0.0 } else { 1.0 })
+        UNeg => VNum(-v.to_num(radix=self.locale.radix))
+        UPos => VNum(v.to_num(radix=self.locale.radix))
+        UNot => VNum(if v.is_true(radix=self.locale.radix) { 0.0 } else { 1.0 })
       }
     }
     EBinary(op, l, r) =>
       match op {
         OpMatch | OpNotMatch => {
-          let text = self.eval(l).to_str(self.convfmt())
+          let text = self
+            .eval(l)
+            .to_str(self.convfmt(), radix=self.locale.radix)
           let re = self.regex_of(r)
           let hit = re.matches(text)
           let result = match op {
@@ -583,19 +588,31 @@ fn Interp::eval(self : Interp, e : Expr) -> Value raise AwkError {
         }
       }
     EAnd(l, r) =>
-      if !self.eval(l).is_true() {
+      if !self.eval(l).is_true(radix=self.locale.radix) {
         VNum(0.0)
       } else {
-        VNum(if self.eval(r).is_true() { 1.0 } else { 0.0 })
+        VNum(
+          if self.eval(r).is_true(radix=self.locale.radix) {
+            1.0
+          } else {
+            0.0
+          },
+        )
       }
     EOr(l, r) =>
-      if self.eval(l).is_true() {
+      if self.eval(l).is_true(radix=self.locale.radix) {
         VNum(1.0)
       } else {
-        VNum(if self.eval(r).is_true() { 1.0 } else { 0.0 })
+        VNum(
+          if self.eval(r).is_true(radix=self.locale.radix) {
+            1.0
+          } else {
+            0.0
+          },
+        )
       }
     ETernary(c, a, b) =>
-      if self.eval(c).is_true() {
+      if self.eval(c).is_true(radix=self.locale.radix) {
         self.eval(a)
       } else {
         self.eval(b)
@@ -605,8 +622,8 @@ fn Interp::eval(self : Interp, e : Expr) -> Value raise AwkError {
       let value = match op {
         ASet => self.eval(rhs)
         _ => {
-          let cur = self.lvalue_get(lv).to_num()
-          let rv = self.eval(rhs).to_num()
+          let cur = self.lvalue_get(lv).to_num(radix=self.locale.radix)
+          let rv = self.eval(rhs).to_num(radix=self.locale.radix)
           let result = match op {
             AAdd => cur + rv
             ASub => cur - rv
@@ -633,25 +650,25 @@ fn Interp::eval(self : Interp, e : Expr) -> Value raise AwkError {
     }
     EPreIncr(target) => {
       let lv = self.resolve_lvalue(target)
-      let v = self.lvalue_get(lv).to_num() + 1.0
+      let v = self.lvalue_get(lv).to_num(radix=self.locale.radix) + 1.0
       self.lvalue_set(lv, VNum(v))
       VNum(v)
     }
     EPreDecr(target) => {
       let lv = self.resolve_lvalue(target)
-      let v = self.lvalue_get(lv).to_num() - 1.0
+      let v = self.lvalue_get(lv).to_num(radix=self.locale.radix) - 1.0
       self.lvalue_set(lv, VNum(v))
       VNum(v)
     }
     EPostIncr(target) => {
       let lv = self.resolve_lvalue(target)
-      let old = self.lvalue_get(lv).to_num()
+      let old = self.lvalue_get(lv).to_num(radix=self.locale.radix)
       self.lvalue_set(lv, VNum(old + 1.0))
       VNum(old)
     }
     EPostDecr(target) => {
       let lv = self.resolve_lvalue(target)
-      let old = self.lvalue_get(lv).to_num()
+      let old = self.lvalue_get(lv).to_num(radix=self.locale.radix)
       self.lvalue_set(lv, VNum(old - 1.0))
       VNum(old)
     }
@@ -659,7 +676,7 @@ fn Interp::eval(self : Interp, e : Expr) -> Value raise AwkError {
     EIn(key_expr, name) => {
       let key = match key_expr {
         ETuple(items) => self.subscript_key(items)
-        _ => self.eval(key_expr).to_str(self.convfmt())
+        _ => self.eval(key_expr).to_str(self.convfmt(), radix=self.locale.radix)
       }
       let m = self.array_ref(name)
       VNum(if m.contains(key) { 1.0 } else { 0.0 })
@@ -676,34 +693,52 @@ fn Interp::eval_binary(
   b : Value,
 ) -> Value raise AwkError {
   match op {
-    OpAdd => VNum(a.to_num() + b.to_num())
-    OpSub => VNum(a.to_num() - b.to_num())
-    OpMul => VNum(a.to_num() * b.to_num())
+    OpAdd =>
+      VNum(
+        a.to_num(radix=self.locale.radix) + b.to_num(radix=self.locale.radix),
+      )
+    OpSub =>
+      VNum(
+        a.to_num(radix=self.locale.radix) - b.to_num(radix=self.locale.radix),
+      )
+    OpMul =>
+      VNum(
+        a.to_num(radix=self.locale.radix) * b.to_num(radix=self.locale.radix),
+      )
     OpDiv => {
-      let den = b.to_num()
+      let den = b.to_num(radix=self.locale.radix)
       if den == 0.0 {
         raise AwkError("division by zero")
       }
-      VNum(a.to_num() / den)
+      VNum(a.to_num(radix=self.locale.radix) / den)
     }
     OpMod => {
-      let den = b.to_num()
+      let den = b.to_num(radix=self.locale.radix)
       if den == 0.0 {
         raise AwkError("division by zero in mod")
       }
-      VNum(a.to_num() % den)
+      VNum(a.to_num(radix=self.locale.radix) % den)
     }
-    OpPow => VNum(@math.pow(a.to_num(), b.to_num()))
+    OpPow =>
+      VNum(
+        @math.pow(
+          a.to_num(radix=self.locale.radix),
+          b.to_num(radix=self.locale.radix),
+        ),
+      )
     OpConcat => {
       let convfmt = self.convfmt()
-      VStr(a.to_str(convfmt) + b.to_str(convfmt))
+      VStr(
+        a.to_str(convfmt, radix=self.locale.radix) +
+        b.to_str(convfmt, radix=self.locale.radix),
+      )
     }
-    OpLt => VNum(if a.cmp(b) < 0 { 1.0 } else { 0.0 })
-    OpLe => VNum(if a.cmp(b) <= 0 { 1.0 } else { 0.0 })
-    OpGt => VNum(if a.cmp(b) > 0 { 1.0 } else { 0.0 })
-    OpGe => VNum(if a.cmp(b) >= 0 { 1.0 } else { 0.0 })
-    OpEq => VNum(if a.cmp(b) == 0 { 1.0 } else { 0.0 })
-    OpNe => VNum(if a.cmp(b) != 0 { 1.0 } else { 0.0 })
+    OpLt => VNum(if a.cmp_locale(b, self.locale) < 0 { 1.0 } else { 0.0 })
+    OpLe => VNum(if a.cmp_locale(b, self.locale) <= 0 { 1.0 } else { 0.0 })
+    OpGt => VNum(if a.cmp_locale(b, self.locale) > 0 { 1.0 } else { 0.0 })
+    OpGe => VNum(if a.cmp_locale(b, self.locale) >= 0 { 1.0 } else { 0.0 })
+    OpEq => VNum(if a.cmp_locale(b, self.locale) == 0 { 1.0 } else { 0.0 })
+    OpNe => VNum(if a.cmp_locale(b, self.locale) != 0 { 1.0 } else { 0.0 })
     _ => raise AwkError("bad binary operator")
   }
 }
@@ -714,7 +749,7 @@ fn Interp::resolve_lvalue(self : Interp, e : Expr) -> LValue raise AwkError {
     EVar(name) => LVar(name)
     EField(ix) => {
       let v = self.eval(ix)
-      let idx = v.to_num().to_int64()
+      let idx = v.to_num(radix=self.locale.radix).to_int64()
       if idx < 0L {
         raise AwkError("negative field index")
       }
@@ -788,14 +823,16 @@ fn Interp::exec_stmt(self : Interp, s : Stmt) -> Unit raise AwkError {
       let ofs = self.get_global_str("OFS", " ")
       let sb = StringBuilder()
       if args.length() == 0 {
-        sb.write_string(self.get_field(0).to_str(ofmt))
+        sb.write_string(self.get_field(0).to_str(ofmt, radix=self.locale.radix))
       }
       let mut i = 0
       while i < args.length() {
         if i > 0 {
           sb.write_string(ofs)
         }
-        sb.write_string(self.eval(args[i]).to_str(ofmt))
+        sb.write_string(
+          self.eval(args[i]).to_str(ofmt, radix=self.locale.radix),
+        )
         i = i + 1
       }
       let ors = self.get_global_str("ORS", "\n")
@@ -805,7 +842,9 @@ fn Interp::exec_stmt(self : Interp, s : Stmt) -> Unit raise AwkError {
       if args.length() == 0 {
         raise AwkError("printf: no format string")
       }
-      let fmt = self.eval(args[0]).to_str(self.convfmt())
+      let fmt = self
+        .eval(args[0])
+        .to_str(self.convfmt(), radix=self.locale.radix)
       if format_has_positional_spec(fmt) {
         raise AwkError("'$' not permitted in awk formats")
       }
@@ -815,18 +854,23 @@ fn Interp::exec_stmt(self : Interp, s : Stmt) -> Unit raise AwkError {
         vals.push(self.eval(args[i]))
         i = i + 1
       }
-      let text = format_values(fmt, vals, self.convfmt())
+      let text = format_values(
+        fmt,
+        vals,
+        self.convfmt(),
+        radix=self.locale.radix,
+      )
       self.output_redirected(redir, text)
     }
     SIf(cond, then_s, else_s) =>
-      if self.eval(cond).is_true() {
+      if self.eval(cond).is_true(radix=self.locale.radix) {
         self.exec_stmt(then_s)
       } else if else_s is Some(alt) {
         self.exec_stmt(alt)
       }
     SWhile(cond, body) => {
       let mut running = true
-      while running && self.eval(cond).is_true() {
+      while running && self.eval(cond).is_true(radix=self.locale.radix) {
         self.exec_stmt(body) catch {
           BreakSignal => running = false
           ContinueSignal => ()
@@ -842,7 +886,7 @@ fn Interp::exec_stmt(self : Interp, s : Stmt) -> Unit raise AwkError {
           ContinueSignal => ()
           e => raise e
         }
-        if running && !self.eval(cond).is_true() {
+        if running && !self.eval(cond).is_true(radix=self.locale.radix) {
           running = false
         }
       }
@@ -854,7 +898,7 @@ fn Interp::exec_stmt(self : Interp, s : Stmt) -> Unit raise AwkError {
       let running = true
       while running {
         if cond is Some(c) {
-          if !self.eval(c).is_true() {
+          if !self.eval(c).is_true(radix=self.locale.radix) {
             break
           }
         }
@@ -890,7 +934,8 @@ fn Interp::exec_stmt(self : Interp, s : Stmt) -> Unit raise AwkError {
     SNextFile => raise NextFileSignal
     SExit(code) => {
       let c = match code {
-        Some(e) => self.eval(e).to_num().to_int64().to_int()
+        Some(e) =>
+          self.eval(e).to_num(radix=self.locale.radix).to_int64().to_int()
         None => 0
       }
       raise ExitSignal(c)
@@ -1020,7 +1065,7 @@ fn Interp::compile_regex(self : Interp, pat : String) -> Regex raise AwkError {
   match self.regex_cache.get(pat) {
     Some(r) => r
     None => {
-      let r = Regex::compile(pat) catch {
+      let r = Regex::compile_locale(pat, self.locale) catch {
         RegexError(msg) => raise AwkError("invalid regular expression: \{msg}")
       }
       self.regex_cache.set(pat, r)
@@ -1033,7 +1078,7 @@ fn Interp::compile_regex(self : Interp, pat : String) -> Regex raise AwkError {
 fn Interp::regex_of(self : Interp, e : Expr) -> Regex raise AwkError {
   let pat = match e {
     ERegex(src) => src
-    _ => self.eval(e).to_str(self.convfmt())
+    _ => self.eval(e).to_str(self.convfmt(), radix=self.locale.radix)
   }
   self.compile_regex(pat)
 }
@@ -1047,7 +1092,7 @@ fn Interp::exec_getline(
   let rec = match src {
     GMain => self.getline_main()
     GFile(expr) => {
-      let name = self.eval(expr).to_str(self.convfmt())
+      let name = self.eval(expr).to_str(self.convfmt(), radix=self.locale.radix)
       let (ok, r) = self.getline_file(name)
       if !ok {
         return VNum(-1.0)
@@ -1055,15 +1100,15 @@ fn Interp::exec_getline(
       r
     }
     GPipe(expr) => {
-      let cmd = self.eval(expr).to_str(self.convfmt())
+      let cmd = self.eval(expr).to_str(self.convfmt(), radix=self.locale.radix)
       if cmd == "" {
         raise AwkError("null file name in print or getline")
       }
       if !self.pipe_streams.contains(cmd) {
-        let (data, status) = read_command_bytes(cmd)
+        let (data, status) = read_command_bytes(cmd, locale=self.locale)
         self.pipe_status.set(cmd, status)
         let stream : InputStream = {
-          chars: bytes_to_string(data).to_array(),
+          chars: self.locale.decode(data).to_array(),
           offset: 0,
         }
         self.pipe_streams.set(cmd, stream)
@@ -1081,7 +1126,7 @@ fn Interp::exec_getline(
         None => self.set_record(r)
         Some(t) => {
           let lv = self.resolve_lvalue(t)
-          self.lvalue_set(lv, v_input(r))
+          self.lvalue_set(lv, v_input(r, radix=self.locale.radix))
         }
       }
       VNum(1.0)
@@ -1129,7 +1174,7 @@ fn Interp::getline_file(
     let content = if name == "-" {
       self.read_stdin()
     } else {
-      read_disk_file(name)
+      read_disk_file(name, self.locale)
     }
     let stream : InputStream = { chars: content.to_array(), offset: 0, }
     self.file_streams.set(name, stream)
@@ -1142,17 +1187,17 @@ fn Interp::getline_file(
 }
 
 ///|
-fn read_disk_file(name : String) -> String raise AwkError {
+fn read_disk_file(name : String, locale : Locale) -> String raise AwkError {
   let bytes = @fs.read_file_to_bytes(name) catch {
     @fs.IOError(msg) => raise AwkError("can't open file '\{name}': \{msg}")
   }
-  bytes_to_string(bytes)
+  locale.decode(bytes)
 }
 
 ///|
 fn Interp::bump_counter(self : Interp, name : String) -> Unit {
   let cur = match self.globals.get(name) {
-    Some(v) => v.to_num()
+    Some(v) => v.to_num(radix=self.locale.radix)
     None => 0.0
   }
   self.globals.set(name, VNum(cur + 1.0))
@@ -1164,7 +1209,7 @@ fn Interp::next_record(
   stream : InputStream,
 ) -> String? raise AwkError {
   let rs = self.get_global_str("RS", "\n")
-  next_record_of(stream.chars, stream, rs)
+  next_record_of(stream.chars, stream, rs, self.locale)
 }
 
 ///|
@@ -1172,6 +1217,7 @@ fn next_record_of(
   chars : Array[Char],
   stream : InputStream,
   rs : String,
+  locale : Locale,
 ) -> String? raise AwkError {
   let n = chars.length()
   if stream.offset >= n {
@@ -1217,7 +1263,7 @@ fn next_record_of(
     Some(rec)
   } else {
     let text = String::from_array(chars)
-    let re = Regex::compile(rs) catch {
+    let re = Regex::compile_locale(rs, locale) catch {
       RegexError(msg) => raise AwkError("invalid RS: \{msg}")
     }
     // `^` anchors only at absolute offset 0, which reproduces onetrueawk's
@@ -1249,7 +1295,11 @@ fn Interp::open_next_source(self : Interp) -> Bool raise AwkError {
   let mut opened = false
   let mut done = false
   while !done {
-    let argc = self.get_var("ARGC").to_num().to_int64().to_int()
+    let argc = self
+      .get_var("ARGC")
+      .to_num(radix=self.locale.radix)
+      .to_int64()
+      .to_int()
     if self.arg_index < argc {
       let idx = self.arg_index
       self.arg_index = self.arg_index + 1
@@ -1257,7 +1307,7 @@ fn Interp::open_next_source(self : Interp) -> Bool raise AwkError {
       let arg = match self.arrays.get("ARGV") {
         Some(m) =>
           match m.get(key) {
-            Some(v) => v.to_str(self.convfmt())
+            Some(v) => v.to_str(self.convfmt(), radix=self.locale.radix)
             None => ""
           }
         None => ""
@@ -1267,7 +1317,13 @@ fn Interp::open_next_source(self : Interp) -> Bool raise AwkError {
       }
       match parse_assignment(arg) {
         Some((name, value)) => {
-          self.set_var(name, v_input(decode_cmdline_escapes(value)))
+          self.set_var(
+            name,
+            v_input(
+              decode_cmdline_escapes(value, self.locale),
+              radix=self.locale.radix,
+            ),
+          )
           continue
         }
         None => {
@@ -1277,7 +1333,7 @@ fn Interp::open_next_source(self : Interp) -> Bool raise AwkError {
             self.stdin_used = true
             self.read_stdin()
           } else {
-            read_disk_file(arg)
+            read_disk_file(arg, self.locale)
           }
           self.main_stream = Some({ chars: content.to_array(), offset: 0, })
           self.globals.set("FILENAME", VStr(name))
@@ -1305,14 +1361,14 @@ fn Interp::open_next_source(self : Interp) -> Bool raise AwkError {
 fn Interp::read_stdin(self : Interp) -> String raise AwkError {
   match self.stdin_override {
     Some(s) => s
-    None => read_stdin_raw()
+    None => self.locale.decode(read_stdin_bytes())
   }
 }
 
 ///|
 /// Decodes backslash escapes in command-line assignments, as POSIX awk
 /// does for both -v and `name=value` operands.
-fn decode_cmdline_escapes(s : String) -> String {
+fn decode_cmdline_escapes(s : String, locale : Locale) -> String {
   let cs = s.to_array()
   let n = cs.length()
   let bs : Array[Byte] = []
@@ -1320,7 +1376,7 @@ fn decode_cmdline_escapes(s : String) -> String {
   while i < n {
     let c = cs[i]
     if c != '\\' || i + 1 >= n {
-      push_utf8_bytes(bs, c.to_int())
+      locale_push_char_bytes(bs, locale, c.to_int())
       i = i + 1
       continue
     }
@@ -1365,11 +1421,11 @@ fn decode_cmdline_escapes(s : String) -> String {
         '/' => '/'
         _ => e
       }
-      push_utf8_bytes(bs, decoded.to_int())
+      locale_push_char_bytes(bs, locale, decoded.to_int())
       i = i + 2
     }
   }
-  bytes_to_string(Bytes::from_array(bs))
+  locale.decode(Bytes::from_array(bs))
 }
 
 ///|
@@ -1427,7 +1483,7 @@ fn Interp::flush_stdout(self : Interp) -> Unit raise AwkError {
   if !self.out_buf.is_empty() {
     let text = self.out_buf.to_string()
     self.out_buf.reset()
-    if !write_stdout_text(text) {
+    if !write_stdout_text(text, locale=self.locale) {
       raise AwkError("write error on stdout")
     }
   }
@@ -1442,15 +1498,15 @@ fn Interp::output_redirected(
   match redir {
     None => self.out_buf.write_string(text)
     Some(RFile(expr)) => {
-      let name = self.eval(expr).to_str(self.convfmt())
+      let name = self.eval(expr).to_str(self.convfmt(), radix=self.locale.radix)
       self.write_named_target(name, text, false)
     }
     Some(RAppend(expr)) => {
-      let name = self.eval(expr).to_str(self.convfmt())
+      let name = self.eval(expr).to_str(self.convfmt(), radix=self.locale.radix)
       self.write_named_target(name, text, true)
     }
     Some(RPipe(expr)) => {
-      let name = self.eval(expr).to_str(self.convfmt())
+      let name = self.eval(expr).to_str(self.convfmt(), radix=self.locale.radix)
       self.write_pipe_target(name, text)
     }
   }
@@ -1473,7 +1529,7 @@ fn Interp::write_named_target(
     return
   }
   if name == "/dev/stderr" {
-    if !write_stderr_text(text) {
+    if !write_stderr_text(text, locale=self.locale) {
       raise AwkError("write error on /dev/stderr")
     }
     return
@@ -1493,14 +1549,14 @@ fn Interp::write_file_target(
   match self.redirs.get(name) {
     Some(buf) => {
       buf.content.write_string(text)
-      sync_redirect(name, buf)
+      sync_redirect(name, buf, self.locale)
     }
     None => {
       self.flush_stdout()
       let buf : RedirectBuf = { content: StringBuilder(), append, written: 0, }
       buf.content.write_string(text)
       self.redirs.set(name, buf)
-      sync_redirect(name, buf)
+      sync_redirect(name, buf, self.locale)
     }
   }
 }
@@ -1518,18 +1574,22 @@ fn Interp::write_pipe_target(
     Some(id) => id
     None => {
       self.flush_stdout()
-      let id = open_command_writer(name)
+      let id = open_command_writer(name, locale=self.locale)
       self.pipe_writers.set(name, id)
       id
     }
   }
-  if !write_command_writer(id, text) {
+  if !write_command_writer(id, text, locale=self.locale) {
     raise AwkError("write error on \{name}")
   }
 }
 
 ///|
-fn sync_redirect(name : String, buf : RedirectBuf) -> Unit raise AwkError {
+fn sync_redirect(
+  name : String,
+  buf : RedirectBuf,
+  locale : Locale,
+) -> Unit raise AwkError {
   let all = buf.content.to_string()
   let total = all.to_array().length()
   try {
@@ -1539,13 +1599,13 @@ fn sync_redirect(name : String, buf : RedirectBuf) -> Unit raise AwkError {
       }
       let tail = String::from_array(all.to_array()[buf.written:total])
       let existing = if @fs.path_exists(name) {
-        bytes_to_string(@fs.read_file_to_bytes(name))
+        locale.decode(@fs.read_file_to_bytes(name))
       } else {
         ""
       }
-      @fs.write_bytes_to_file(name, string_to_bytes(existing + tail))
+      @fs.write_bytes_to_file(name, locale.encode(existing + tail))
     } else {
-      @fs.write_bytes_to_file(name, string_to_bytes(all))
+      @fs.write_bytes_to_file(name, locale.encode(all))
     }
   } catch {
     @fs.IOError(msg) => raise AwkError("can't write file '\{name}': \{msg}")
@@ -1571,7 +1631,10 @@ fn Interp::flush_target(self : Interp, name : String) -> Bool {
     self.file_streams.contains(name) ||
     self.pipe_streams.contains(name) {
     match self.redirs.get(name) {
-      Some(buf) => sync_redirect(name, buf) catch { _ => return false }
+      Some(buf) =>
+        sync_redirect(name, buf, self.locale) catch {
+          _ => return false
+        }
       None => ()
     }
     return true
@@ -1588,7 +1651,7 @@ fn Interp::flush_files(self : Interp) -> Unit raise AwkError {
   let mut i = 0
   while i < names.length() {
     match self.redirs.get(names[i]) {
-      Some(buf) => sync_redirect(names[i], buf)
+      Some(buf) => sync_redirect(names[i], buf, self.locale)
       None => ()
     }
     i = i + 1
@@ -1630,7 +1693,7 @@ fn Interp::close_target(self : Interp, name : String) -> Int32 raise AwkError {
   let mut failed = false
   if self.redirs.contains(name) {
     match self.redirs.get(name) {
-      Some(buf) => sync_redirect(name, buf)
+      Some(buf) => sync_redirect(name, buf, self.locale)
       None => ()
     }
     self.redirs.remove(name) |> ignore
@@ -1681,15 +1744,15 @@ fn Interp::run_rules(self : Interp) -> Unit raise AwkError {
     let mut matched = false
     match rule.pattern {
       PAlways => matched = true
-      PExpr(expr) => matched = self.eval(expr).is_true()
+      PExpr(expr) => matched = self.eval(expr).is_true(radix=self.locale.radix)
       PRange(start, stop) => {
         if self.range_active[ri] {
           matched = true
-        } else if self.eval(start).is_true() {
+        } else if self.eval(start).is_true(radix=self.locale.radix) {
           self.range_active[ri] = true
           matched = true
         }
-        if matched && self.eval(stop).is_true() {
+        if matched && self.eval(stop).is_true(radix=self.locale.radix) {
           self.range_active[ri] = false
         } else if matched {
           self.range_active[ri] = true
@@ -1792,10 +1855,20 @@ pub fn interpret(
   program_text : String,
   input : String,
 ) -> String raise AwkError {
-  let prog = parse_program(program_text) catch {
+  interpret_with_locale(program_text, input, Locale::from_env())
+}
+
+///|
+/// Like `interpret`, under an explicit locale profile.
+pub fn interpret_with_locale(
+  program_text : String,
+  input : String,
+  locale : Locale,
+) -> String raise AwkError {
+  let prog = parse_program_locale(program_text, locale) catch {
     ParseError(msg) => raise AwkError(msg)
   }
-  let it = Interp::new(prog, [])
+  let it = Interp::new(prog, [], locale~)
   it.set_stdin(input)
   it.run()
   it.output()

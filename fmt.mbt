@@ -410,11 +410,33 @@ pub fn format_has_positional_spec(fmt : String) -> Bool {
 }
 
 ///|
+/// Replaces the decimal point of a formatted floating-point body with the
+/// locale radix character.
+fn apply_radix(body : String, radix : Char) -> String {
+  if radix == '.' {
+    return body
+  }
+  let cs = body.to_array()
+  let sb = StringBuilder()
+  let mut i = 0
+  while i < cs.length() {
+    if cs[i] == '.' {
+      sb.write_char(radix)
+    } else {
+      sb.write_char(cs[i])
+    }
+    i = i + 1
+  }
+  sb.to_string()
+}
+
+///|
 /// Formats `args` with a printf format string, AWK style.
 pub fn format_values(
   fmt : String,
   args : Array[Value],
   convfmt : String,
+  radix~ : Char = '.',
 ) -> String {
   let cs = fmt.to_array()
   let n = cs.length()
@@ -464,7 +486,11 @@ pub fn format_values(
     let mut width = 0
     if i < n && cs[i] == '*' {
       i = i + 1
-      let w = if ai < args.length() { args[ai].to_num().to_int64() } else { 0L }
+      let w = if ai < args.length() {
+        args[ai].to_num(radix~).to_int64()
+      } else {
+        0L
+      }
       if ai < args.length() {
         ai = ai + 1
       }
@@ -487,7 +513,7 @@ pub fn format_values(
       if i < n && cs[i] == '*' {
         i = i + 1
         let p = if ai < args.length() {
-          args[ai].to_num().to_int64()
+          args[ai].to_num(radix~).to_int64()
         } else {
           0L
         }
@@ -532,7 +558,7 @@ pub fn format_values(
     }
     match spec {
       'd' | 'i' => {
-        let iv = arg.to_num().to_int64()
+        let iv = arg.to_num(radix~).to_int64()
         let mut digits = if iv < 0 { (-iv).to_string() } else { iv.to_string() }
         if prec >= 0 {
           if prec == 0 && iv == 0 {
@@ -556,7 +582,7 @@ pub fn format_values(
         )
       }
       'o' | 'x' | 'X' | 'u' => {
-        let u = arg.to_num().to_int64().reinterpret_as_uint64()
+        let u = arg.to_num(radix~).to_int64().reinterpret_as_uint64()
         let mut prefix = ""
         let mut digits = if spec == 'u' {
           u.to_string()
@@ -581,7 +607,7 @@ pub fn format_values(
         )
       }
       'e' | 'E' | 'f' | 'F' | 'g' | 'G' | 'a' | 'A' => {
-        let d = arg.to_num()
+        let d = arg.to_num(radix~)
         let prec0 = if prec < 0 { 6 } else { prec }
         let upper = spec == 'E' || spec == 'F' || spec == 'G' || spec == 'A'
         if d.is_nan() {
@@ -602,15 +628,18 @@ pub fn format_values(
         } else {
           let negative = d < 0.0 || (d == 0.0 && 1.0 / d < 0.0)
           let a = d.abs()
-          let body = match spec {
-            'f' | 'F' => fixed_digits(a, prec0)
-            'e' | 'E' => {
-              let (mant, e) = exp_parts(a, prec0)
-              mant + exp_suffix(e, upper)
-            }
-            'a' | 'A' => format_hex_float(a, prec, alt, upper)
-            _ => format_general(a, prec0, alt, upper)
-          }
+          let body = apply_radix(
+            match spec {
+              'f' | 'F' => fixed_digits(a, prec0)
+              'e' | 'E' => {
+                let (mant, e) = exp_parts(a, prec0)
+                mant + exp_suffix(e, upper)
+              }
+              'a' | 'A' => format_hex_float(a, prec, alt, upper)
+              _ => format_general(a, prec0, alt, upper)
+            },
+            radix,
+          )
           let sign = if negative {
             "-"
           } else if plus {
@@ -626,7 +655,7 @@ pub fn format_values(
       'c' => {
         let body = match arg {
           // Numeric-looking input ($1 etc.) is a number to %c, not a string.
-          VNum(_) | VStrnum(_) => numeric_char_text(arg.to_num().to_int())
+          VNum(_) | VStrnum(_) => numeric_char_text(arg.to_num(radix~).to_int())
           // A string %c goes through snprintf in awk, so an empty string
           // (or a leading NUL) contributes nothing at all.
           VStr(s) => {
@@ -642,7 +671,7 @@ pub fn format_values(
         out.write_string(pad_string("", body, width, left, false))
       }
       's' => {
-        let mut body = arg.to_str(convfmt)
+        let mut body = arg.to_str(convfmt, radix~)
         if prec >= 0 {
           let arr = body.to_array()
           if arr.length() > prec {
@@ -662,14 +691,14 @@ pub fn format_values(
 
 ///|
 /// Formats one number through a format such as CONVFMT.
-pub fn format_double(n : Double, fmt : String) -> String {
+pub fn format_double(n : Double, fmt : String, radix~ : Char = '.') -> String {
   let f = if fmt.length() == 0 { "%.6g" } else { fmt }
-  format_values(f, [VNum(n)], "%.6g")
+  format_values(f, [VNum(n)], "%.6g", radix~)
 }
 
 ///|
 /// Number to string conversion with AWK's integral-value shortcut.
-pub fn format_number(n : Double, fmt : String) -> String {
+pub fn format_number(n : Double, fmt : String, radix~ : Char = '.') -> String {
   if n.is_nan() {
     "nan"
   } else if n.is_inf() {
@@ -681,6 +710,6 @@ pub fn format_number(n : Double, fmt : String) -> String {
   } else if n == n.floor() && n.abs() < 9.0e18 {
     n.to_int64().to_string()
   } else {
-    format_double(n, fmt)
+    format_double(n, fmt, radix~)
   }
 }

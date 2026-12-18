@@ -9,12 +9,20 @@ pub(all) suberror RegexError {
 }
 
 ///|
+priv enum ClassItem {
+  CChar(Char)
+  CRange(Char, Char)
+  CNamed(String)
+  CEquiv(Char)
+}
+
+///|
 priv enum NodeKind {
   NChar(Char)
   NAny
   NStart
   NEnd
-  NClass(Bool, Array[Char])
+  NClass(Bool, Array[ClassItem])
   NConcat(Array[RegexNode])
   NAlt(Array[RegexNode])
   /// Repeat child between min and max times; max -1 means unbounded.
@@ -31,6 +39,8 @@ priv struct RegexNode {
 ///|
 pub struct Regex {
   priv root : RegexNode
+  priv ctype : CtypeKind
+  priv collate : CollateKind
 }
 
 ///|
@@ -344,10 +354,11 @@ fn RegexParser::parse_bracket(self : RegexParser) -> RegexNode raise RegexError 
     negated = true
     self.pos = self.pos + 1
   }
-  // Mirrors onetrueawk's cclenter(): a flat character list in which
-  // "lo-hi" ranges expand in place, reversed ranges drop both endpoints,
-  // and POSIX named classes expand into their member characters.
-  let buf : Array[Char] = []
+  // Mirrors onetrueawk's cclenter(): "lo-hi" ranges, reversed ranges drop
+  // both endpoints, POSIX named classes, equivalence classes and collating
+  // symbols are kept symbolic so matching can apply locale collation and
+  // character classes.
+  let items : Array[ClassItem] = []
   let mut first = true
   let mut closed = false
   while !closed {
@@ -374,35 +385,96 @@ fn RegexParser::parse_bracket(self : RegexParser) -> RegexNode raise RegexError 
       if found {
         let name = String::from_array(self.chars[self.pos + 2:j])
         self.pos = j + 2
-        let mut code = 1
-        while code < 128 {
-          let ch = code_to_char(code)
-          if class_named_matches(name, ch) {
-            buf.push(ch)
-          }
-          code = code + 1
+        if is_known_class_name(name) {
+          items.push(CNamed(name))
         }
         continue
       }
     }
-    if c == '-' && buf.length() > 0 && self.peek_at(1) is Some(n) && n != ']' {
+    if c == '[' && self.peek_at(1) == Some('=') {
+      let mut j = self.pos + 2
+      let mut found = false
+      while j + 1 < self.chars.length() {
+        if self.chars[j] == '=' && self.chars[j + 1] == ']' {
+          found = true
+          break
+        }
+        j = j + 1
+      }
+      if found {
+        let content = self.chars[self.pos + 2:j]
+        if content.length() != 1 {
+          raise RegexError("invalid equivalence class")
+        }
+        items.push(CEquiv(content[0]))
+        self.pos = j + 2
+        continue
+      }
+    }
+    if c == '[' && self.peek_at(1) == Some('.') {
+      let mut j = self.pos + 2
+      let mut found = false
+      while j + 1 < self.chars.length() {
+        if self.chars[j] == '.' && self.chars[j + 1] == ']' {
+          found = true
+          break
+        }
+        j = j + 1
+      }
+      if found {
+        let content = self.chars[self.pos + 2:j]
+        if content.length() != 1 {
+          raise RegexError("invalid collating symbol")
+        }
+        items.push(CChar(content[0]))
+        self.pos = j + 2
+        continue
+      }
+    }
+    let last_endpoint = match items.length() {
+      0 => None
+      _ =>
+        match items[items.length() - 1] {
+          CChar(ch) => Some(ch)
+          CRange(_, hi) => Some(hi)
+          _ => None
+        }
+    }
+    if c == '-' &&
+      last_endpoint is Some(lo) &&
+      self.peek_at(1) is Some(n) &&
+      n != ']' {
       self.pos = self.pos + 1
       let hi = self.parse_class_char()
-      let lo = buf[buf.length() - 1]
       if lo > hi {
-        buf.pop() |> ignore
-      } else {
-        let mut code = lo.to_int() + 1
-        while code <= hi.to_int() {
-          buf.push(code_to_char(code))
-          code = code + 1
+        // Reversed range: drop both endpoints (the lo was the previous
+        // endpoint; removing it leaves the class without either bound).
+        match items[items.length() - 1] {
+          CChar(_) => items.pop() |> ignore
+          CRange(a, b) =>
+            if a.to_int() + 1 < b.to_int() {
+              items[items.length() - 1] = CRange(
+                a,
+                (b.to_int() - 1).unsafe_to_char(),
+              )
+            } else {
+              items[items.length() - 1] = CChar(a)
+            }
+          _ => ()
+        }
+      } else if lo < hi {
+        match items[items.length() - 1] {
+          CChar(_) => items[items.length() - 1] = CRange(lo, hi)
+          CRange(a, _) => items[items.length() - 1] = CRange(a, hi)
+          _ => ()
         }
       }
+      // lo == hi: the endpoint already covers the single character.
     } else {
-      buf.push(self.parse_class_char())
+      items.push(CChar(self.parse_class_char()))
     }
   }
-  if buf.length() == 0 {
+  if items.length() == 0 {
     if negated {
       self.mk(NClass(true, []))
     } else {
@@ -411,57 +483,47 @@ fn RegexParser::parse_bracket(self : RegexParser) -> RegexNode raise RegexError 
       self.mk(NEmpty)
     }
   } else {
-    self.mk(NClass(negated, buf))
+    self.mk(NClass(negated, items))
   }
 }
 
 ///|
+/// Compiles a pattern under the C.UTF-8 profile.
 pub fn Regex::compile(source : String) -> Regex raise RegexError {
+  Regex::compile_locale(source, Locale::c_utf8())
+}
+
+///|
+/// Compiles a pattern for a locale: character classes and collation follow
+/// the locale's LC_CTYPE and LC_COLLATE.
+pub fn Regex::compile_locale(
+  source : String,
+  locale : Locale,
+) -> Regex raise RegexError {
   let parser = { chars: source.to_array(), pos: 0, uid: 0, depth: 0, }
   let root = parser.parse_alt()
   if parser.pos < parser.chars.length() {
     raise RegexError("unbalanced ')'")
   }
-  { root, }
+  { root, ctype: locale.ctype, collate: locale.collate, }
 }
 
 ///|
-fn class_named_matches(name : String, c : Char) -> Bool {
-  match name {
-    "alpha" => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-    "digit" => c >= '0' && c <= '9'
-    "alnum" =>
-      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-    "upper" => c >= 'A' && c <= 'Z'
-    "lower" => c >= 'a' && c <= 'z'
-    "space" =>
-      c == ' ' ||
-      c == '\t' ||
-      c == '\n' ||
-      c == '\r' ||
-      c == '\u{B}' ||
-      c == '\u{C}'
-    "blank" => c == ' ' || c == '\t'
-    "cntrl" => c.to_int() < 32 || c.to_int() == 127
-    "print" => c.to_int() >= 32 && c.to_int() < 127
-    "graph" => c.to_int() > 32 && c.to_int() < 127
-    "punct" =>
-      c.to_int() > 32 &&
-      c.to_int() < 127 &&
-      !((c >= 'a' && c <= 'z') ||
-      (c >= 'A' && c <= 'Z') ||
-      (c >= '0' && c <= '9'))
-    "xdigit" =>
-      (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
-    _ => false
-  }
-}
-
-///|
-fn class_matches(items : Array[Char], c : Char) -> Bool {
+fn class_items_match(
+  items : Array[ClassItem],
+  c : Char,
+  ctype : CtypeKind,
+  collate : CollateKind,
+) -> Bool {
   let mut i = 0
   while i < items.length() {
-    if items[i] == c {
+    let hit = match items[i] {
+      CChar(ch) => ch == c
+      CRange(lo, hi) => char_in_collate_range(collate, lo, hi, c)
+      CNamed(name) => ctype_class_matches(ctype, name, c)
+      CEquiv(reference) => char_equiv_collate(collate, reference, c)
+    }
+    if hit {
       return true
     }
     i = i + 1
@@ -489,11 +551,17 @@ fn dedupe_positions(xs : Array[Int32]) -> Array[Int32] {
 priv struct Engine {
   text : Array[Char]
   memo : Map[Int64, Array[Int32]]
+  ctype : CtypeKind
+  collate : CollateKind
 }
 
 ///|
-fn Engine::new(text : String) -> Engine {
-  { text: text.to_array(), memo: Map([]), }
+fn Engine::new(
+  text : String,
+  ctype : CtypeKind,
+  collate : CollateKind,
+) -> Engine {
+  { text: text.to_array(), memo: Map([]), ctype, collate, }
 }
 
 ///|
@@ -604,7 +672,9 @@ fn Engine::compute(
     NEnd => if pos == len { [pos] } else { [] }
     NEmpty => [pos]
     NClass(negated, items) =>
-      if pos < len && class_matches(items, self.text[pos]) != negated {
+      if pos < len &&
+        class_items_match(items, self.text[pos], self.ctype, self.collate) !=
+        negated {
         [pos + 1]
       } else {
         []
@@ -644,7 +714,7 @@ pub fn Regex::find_from(
   text : String,
   from : Int32,
 ) -> (Int32, Int32)? {
-  let engine = Engine::new(text)
+  let engine = Engine::new(text, self.ctype, self.collate)
   let len = engine.text.length()
   let mut start = if from < 0 { 0 } else { from }
   while start <= len {

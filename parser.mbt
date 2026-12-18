@@ -25,15 +25,29 @@ pub struct Parser {
 
 ///|
 pub fn Parser::new(source : String) -> Parser {
-  let lexer = Lexer::new(source)
+  Parser::new_locale(source, Locale::c_utf8())
+}
+
+///|
+pub fn Parser::new_locale(source : String, locale : Locale) -> Parser {
+  let lexer = Lexer::new_locale(source, locale)
   let first = lexer.scan()
   { lexer, cur: first, ahead: [], no_gt: false, fn_names: Map([]), }
 }
 
 ///|
-/// Parses a complete AWK program.
+/// Parses a complete AWK program under the C.UTF-8 profile.
 pub fn parse_program(source : String) -> Program raise ParseError {
   Parser::new(source).parse_program()
+}
+
+///|
+/// Parses a complete AWK program under the given locale profile.
+pub fn parse_program_locale(
+  source : String,
+  locale : Locale,
+) -> Program raise ParseError {
+  Parser::new_locale(source, locale).parse_program()
 }
 
 ///|
@@ -647,7 +661,7 @@ fn Parser::parse_match(self : Parser) -> Expr raise ParseError {
             // `!$2` concatenates with the match result instead of the
             // regex.
             self.advance()
-            let _checked : Regex = Regex::compile(r) catch {
+            let _checked : Regex = Regex::compile_locale(r, self.lexer.locale) catch {
               RegexError(msg) => self.fail(msg)
             }
             left = EBinary(op, left, ERegex(r))
@@ -857,7 +871,7 @@ fn Parser::parse_primary(self : Parser) -> Expr raise ParseError {
     }
     Regex(r) => {
       self.advance()
-      let _checked : Regex = Regex::compile(r) catch {
+      let _checked : Regex = Regex::compile_locale(r, self.lexer.locale) catch {
         RegexError(msg) => self.fail(msg)
       }
       ERegex(r)

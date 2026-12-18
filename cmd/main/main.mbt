@@ -22,73 +22,63 @@ fn usage_error(msg : String) -> Unit {
 }
 
 ///|
-fn push_utf8(bs : Array[Byte], c : Char) -> Unit {
-  let cp = c.to_int()
-  if cp < 0x80 {
-    bs.push(cp.to_byte())
-  } else if cp >= 0xDC80 && cp <= 0xDCFF {
-    bs.push((cp - 0xDC00).to_byte())
-  } else if cp <= 0x7FF {
-    bs.push((0xC0 | (cp >> 6)).to_byte())
-    bs.push((0x80 | (cp & 0x3F)).to_byte())
-  } else if cp <= 0xFFFF {
-    bs.push((0xE0 | (cp >> 12)).to_byte())
-    bs.push((0x80 | ((cp >> 6) & 0x3F)).to_byte())
-    bs.push((0x80 | (cp & 0x3F)).to_byte())
-  } else {
-    bs.push((0xF0 | (cp >> 18)).to_byte())
-    bs.push((0x80 | ((cp >> 12) & 0x3F)).to_byte())
-    bs.push((0x80 | ((cp >> 6) & 0x3F)).to_byte())
-    bs.push((0x80 | (cp & 0x3F)).to_byte())
+fn slice_bytes(b : Bytes, start : Int32, end : Int32) -> Bytes {
+  let out : Array[Byte] = []
+  let mut i = start
+  while i < end {
+    out.push(b[i])
+    i = i + 1
   }
+  Bytes::from_array(out)
 }
 
 ///|
-fn unescape(s : String) -> String {
-  let cs = s.to_array()
+/// Decodes backslash escapes in a raw command-line argument (`-F`, `-v`)
+/// and interprets the resulting bytes with the locale codec.
+fn unescape(raw : Bytes, loc : @lib.Locale) -> String {
+  let n = raw.length()
   let bs : Array[Byte] = []
-  let n = cs.length()
   let mut i = 0
   while i < n {
-    let c = cs[i]
-    if c == '\\' && i + 1 < n {
-      let e = cs[i + 1]
-      if e >= '0' && e <= '7' {
+    let b = raw[i]
+    if b == 92 && i + 1 < n {
+      let e = raw[i + 1].to_int()
+      if e >= 48 && e <= 55 {
         let mut value = 0
         let mut digits = 0
         while digits < 3 && i + 1 + digits < n {
-          let d = cs[i + 1 + digits]
-          if d < '0' || d > '7' {
+          let d = raw[i + 1 + digits].to_int()
+          if d < 48 || d > 55 {
             break
           }
-          value = value * 8 + (d.to_int() - '0'.to_int())
+          value = value * 8 + (d - 48)
           digits = digits + 1
         }
         bs.push((value & 255).to_byte())
         i = i + 1 + digits
       } else {
         let decoded = match e {
-          'n' => '\n'
-          't' => '\t'
-          'r' => '\r'
-          'a' => '\u{07}'
-          'b' => '\u{08}'
-          'f' => '\u{0C}'
-          'v' => '\u{0B}'
-          '\\' => '\\'
-          '"' => '"'
-          '/' => '/'
+          110 => 10
+          116 => 9
+          114 => 13
+          97 => 7
+          98 => 8
+          102 => 12
+          118 => 11
+          92 => 92
+          34 => 34
+          47 => 47
           _ => e
         }
-        push_utf8(bs, decoded)
+        bs.push(decoded.to_byte())
         i = i + 2
       }
     } else {
-      push_utf8(bs, c)
+      bs.push(b)
       i = i + 1
     }
   }
-  @lib.bytes_to_string(Bytes::from_array(bs))
+  loc.decode(Bytes::from_array(bs))
 }
 
 ///|
@@ -120,27 +110,67 @@ fn is_ident(name : String) -> Bool {
 }
 
 ///|
-fn split_var_assignment(text : String) -> (String, String) {
-  let cs = text.to_array()
+fn split_var_assignment(
+  raw : Bytes,
+  display : String,
+  loc : @lib.Locale,
+) -> (String, String) {
+  let n = raw.length()
   let mut i = 0
-  while i < cs.length() {
-    if cs[i] == '=' {
-      let name = String::from_array(cs[0:i])
+  while i < n {
+    if raw[i] == 61 {
+      let name_bytes = slice_bytes(raw, 0, i)
+      let name = @lib.bytes_to_string(name_bytes)
       if !is_ident(name) {
-        usage_error("invalid -v option argument: \{text}")
+        usage_error("invalid -v option argument: \{display}")
       }
-      return (name, String::from_array(cs[i + 1:cs.length()]))
+      let value = unescape(slice_bytes(raw, i + 1, n), loc)
+      return (name, value)
     }
     i = i + 1
   }
-  usage_error("invalid -v option argument: \{text}")
+  usage_error("invalid -v option argument: \{display}")
   ("", "")
 }
 
 ///|
-fn read_program_file(path : String) -> String {
+/// True when a raw operand has the shape `name=value` with an ASCII
+/// identifier name, i.e. it is a command-line assignment rather than a
+/// file name.
+fn looks_like_assignment(raw : Bytes) -> Bool {
+  let n = raw.length()
+  if n == 0 {
+    return false
+  }
+  let first = raw[0].to_int()
+  let ok_first = (first >= 65 && first <= 90) ||
+    (first >= 97 && first <= 122) ||
+    first == 95
+  if !ok_first {
+    return false
+  }
+  let mut i = 1
+  while i < n {
+    let c = raw[i].to_int()
+    if c == 61 {
+      return true
+    }
+    let ok = (c >= 65 && c <= 90) ||
+      (c >= 97 && c <= 122) ||
+      (c >= 48 && c <= 57) ||
+      c == 95
+    if !ok {
+      return false
+    }
+    i = i + 1
+  }
+  false
+}
+
+///|
+fn read_program_file(path : String, loc : @lib.Locale) -> String {
   if path == "-" {
-    return read_program_stdin()
+    return read_program_stdin(loc)
   }
   let bytes = @fs.read_file_to_bytes(path) catch {
     @fs.IOError(msg) => {
@@ -148,12 +178,12 @@ fn read_program_file(path : String) -> String {
       @env.exit(2)
     }
   }
-  @lib.bytes_to_string(bytes)
+  loc.decode(bytes)
 }
 
 ///|
-fn write_stdout(text : String) -> Unit {
-  if !@lib.write_stdout_text(text) {
+fn write_stdout(text : String, loc : @lib.Locale) -> Unit {
+  if !@lib.write_stdout_text(text, locale=loc) {
     eprintln("moonawk: write error on stdout")
     @env.exit(2)
   }
@@ -272,27 +302,28 @@ fn run_awk(
   file_starts : Array[(String, Int32)],
   operands : Array[String],
   fs : String?,
-  assigns : Array[String],
+  assigns : Array[(String, String)],
   argv0 : String,
+  loc : @lib.Locale,
 ) -> Unit {
-  let prog = @lib.parse_program(prog_text) catch {
+  let prog = @lib.parse_program_locale(prog_text, loc) catch {
     @lib.ParseError(msg) => {
       report_parse_error(msg, prog_text, file_starts)
       @env.exit(2)
     }
   }
-  let interp = @lib.Interp::new(prog, operands, argv0~)
+  let interp = @lib.Interp::new(prog, operands, argv0~, locale=loc)
   if fs is Some(f) {
     let sep = if f == "t" { "\t" } else { f }
-    interp.assign_global("FS", unescape(sep)) catch {
+    interp.assign_global("FS", sep) catch {
       @lib.AwkError(msg) => usage_error(msg)
       _ => usage_error("invalid -F value")
     }
   }
   let mut i = 0
   while i < assigns.length() {
-    let (name, value) = split_var_assignment(assigns[i])
-    interp.assign_global(name, unescape(value)) catch {
+    let (name, value) = assigns[i]
+    interp.assign_global(name, value) catch {
       @lib.AwkError(msg) => usage_error(msg)
       _ => usage_error("invalid -v assignment")
     }
@@ -308,7 +339,7 @@ fn run_awk(
       @env.exit(2)
     }
   }
-  write_stdout(interp.output())
+  write_stdout(interp.output(), loc)
   let code = interp.exit_code()
   if code != 0 {
     @env.exit(code)
@@ -317,10 +348,12 @@ fn run_awk(
 
 ///|
 fn main {
+  let loc = @lib.Locale::from_env()
   let argv = cli_args()
+  let raw_argv = cli_arg_bytes()
   let mut i = 1
   let mut fs_opt : String? = None
-  let assigns : Array[String] = []
+  let assigns : Array[(String, String)] = []
   let prog_files : Array[String] = []
   let mut prog_text : String? = None
   let operands : Array[String] = []
@@ -341,20 +374,27 @@ fn main {
         if i + 1 >= argv.length() {
           usage_error("option '\{a}' requires an argument")
         }
-        let arg = argv[i + 1]
         if a == "-F" {
-          fs_opt = Some(arg)
+          fs_opt = Some(unescape(raw_argv[i + 1], loc))
         } else if a == "-v" {
-          assigns.push(arg)
+          assigns.push(split_var_assignment(raw_argv[i + 1], argv[i + 1], loc))
         } else {
-          prog_files.push(arg)
+          prog_files.push(argv[i + 1])
         }
         i = i + 2
       } else if a.has_prefix("-F") {
-        fs_opt = Some(a[2:].to_owned())
+        fs_opt = Some(
+          unescape(slice_bytes(raw_argv[i], 2, raw_argv[i].length()), loc),
+        )
         i = i + 1
       } else if a.has_prefix("-v") {
-        assigns.push(a[2:].to_owned())
+        assigns.push(
+          split_var_assignment(
+            slice_bytes(raw_argv[i], 2, raw_argv[i].length()),
+            a[2:].to_owned(),
+            loc,
+          ),
+        )
         i = i + 1
       } else if a.has_prefix("-f") {
         prog_files.push(a[2:].to_owned())
@@ -363,10 +403,14 @@ fn main {
         usage_error("unknown option '\{a}'")
       }
     } else if prog_text is None && prog_files.length() == 0 {
-      prog_text = Some(a)
+      prog_text = Some(loc.decode(raw_argv[i]))
       i = i + 1
     } else {
-      operands.push(a)
+      if looks_like_assignment(raw_argv[i]) {
+        operands.push(loc.decode(raw_argv[i]))
+      } else {
+        operands.push(a)
+      }
       i = i + 1
     }
   }
@@ -377,7 +421,7 @@ fn main {
     let mut line = 1
     let mut k = 0
     while k < prog_files.length() {
-      let content = read_program_file(prog_files[k])
+      let content = read_program_file(prog_files[k], loc)
       starts.push((prog_files[k], line))
       sb.write_string(content)
       if content.length() == 0 ||
@@ -404,5 +448,5 @@ fn main {
     @env.exit(2)
     ""
   }
-  run_awk(program, run_program_files, operands, fs_opt, assigns, argv[0])
+  run_awk(program, run_program_files, operands, fs_opt, assigns, argv[0], loc)
 }

@@ -1,5 +1,5 @@
 ///|
-fn read_program_stdin() -> String {
+fn read_program_stdin(loc : @lib.Locale) -> String {
   let data = @lib.read_stdin_bytes() catch {
     @lib.AwkError(msg) => {
       eprintln("moonawk: can't read program from standard input: \{msg}")
@@ -10,5 +10,5 @@ fn read_program_stdin() -> String {
       @env.exit(2)
     }
   }
-  @lib.bytes_to_string(data)
+  loc.decode(data)
 }

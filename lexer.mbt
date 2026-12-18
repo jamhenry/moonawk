@@ -11,11 +11,24 @@ pub struct Lexer {
   mut line : Int32
   mut line_start : Int32
   mut regex_ok : Bool
+  locale : Locale
 }
 
 ///|
 pub fn Lexer::new(source : String) -> Lexer {
-  { chars: source.to_array(), pos: 0, line: 1, line_start: 0, regex_ok: true, }
+  Lexer::new_locale(source, Locale::c_utf8())
+}
+
+///|
+pub fn Lexer::new_locale(source : String, locale : Locale) -> Lexer {
+  {
+    chars: source.to_array(),
+    pos: 0,
+    line: 1,
+    line_start: 0,
+    regex_ok: true,
+    locale,
+  }
 }
 
 ///|
@@ -503,7 +516,7 @@ fn Lexer::scan_string(
       // onetrueawk builds the literal as raw bytes, so escapes combine with
       // each other and with literal UTF-8 text; a NUL truncates the result.
       return self.emit(
-        Str(truncate_at_nul(bytes_to_string(Bytes::from_array(bs)))),
+        Str(truncate_at_nul(self.locale.decode(Bytes::from_array(bs)))),
         start,
         line,
         line_start,
@@ -581,10 +594,10 @@ fn Lexer::scan_string(
           self.line = self.line + 1
           self.line_start = self.pos
         }
-        _ => push_utf8_bytes(bs, esc.to_int())
+        _ => locale_push_char_bytes(bs, self.locale, esc.to_int())
       }
     } else {
-      push_utf8_bytes(bs, c.to_int())
+      locale_push_char_bytes(bs, self.locale, c.to_int())
     }
   }
   self.emit(Invalid("non-terminated string"), start, line, line_start)

@@ -1,23 +1,35 @@
 ///|
-fn read_stdin_raw() -> String raise AwkError {
-  let bytes = @fs.read_file_to_bytes("/dev/stdin") catch {
+pub fn read_stdin_bytes() -> Bytes raise AwkError {
+  @fs.read_file_to_bytes("/dev/stdin") catch {
     @fs.IOError(msg) => raise AwkError("can't read standard input: \{msg}")
   }
-  bytes_to_string(bytes)
 }
 
 ///|
-pub fn read_command_bytes(_cmd : String) -> (Bytes, Int32) raise AwkError {
+pub fn read_command_bytes(
+  _cmd : String,
+  locale~ : Locale = Locale::c_utf8(),
+) -> (Bytes, Int32) raise AwkError {
+  let _ = locale
   raise AwkError("command pipes are not supported on this target")
 }
 
 ///|
-pub fn open_command_writer(_cmd : String) -> Int32 raise AwkError {
+pub fn open_command_writer(
+  _cmd : String,
+  locale~ : Locale = Locale::c_utf8(),
+) -> Int32 raise AwkError {
+  let _ = locale
   raise AwkError("command pipes are not supported on this target")
 }
 
 ///|
-pub fn write_command_writer(_id : Int32, _text : String) -> Bool {
+pub fn write_command_writer(
+  _id : Int32,
+  _text : String,
+  locale~ : Locale = Locale::c_utf8(),
+) -> Bool {
+  let _ = locale
   false
 }
 
@@ -29,17 +41,24 @@ pub fn close_command_writer(_id : Int32) -> Int32 {
 ///|
 /// This target cannot spawn processes, so system(3) "fails" like on a host
 /// without a shell: AWK sees -1.
-pub fn run_system_command(_cmd : String) -> Int32 {
+pub fn run_system_command(
+  _cmd : String,
+  locale~ : Locale = Locale::c_utf8(),
+) -> Int32 {
+  let _ = locale
   -1
 }
 
 ///|
 /// Writes to standard error; hosts without /dev/stderr fall back to eprintln.
-pub fn write_stderr_text(text : String) -> Bool {
+pub fn write_stderr_text(
+  text : String,
+  locale~ : Locale = Locale::c_utf8(),
+) -> Bool {
   if text.length() == 0 {
     return true
   }
-  @fs.write_bytes_to_file("/dev/stderr", string_to_bytes(text)) catch {
+  @fs.write_bytes_to_file("/dev/stderr", locale.encode(text)) catch {
     @fs.IOError(_) => {
       let n = text.length()
       if n > 0 && text.code_unit_at(n - 1) == '\n' {
@@ -55,11 +74,14 @@ pub fn write_stderr_text(text : String) -> Bool {
 ///|
 /// Writes the interpreter's output; hosts without /dev/stdout fall back to
 /// the print builtin. Write errors are not observable on this target.
-pub fn write_stdout_text(text : String) -> Bool {
+pub fn write_stdout_text(
+  text : String,
+  locale~ : Locale = Locale::c_utf8(),
+) -> Bool {
   if text.length() == 0 {
     return true
   }
-  @fs.write_bytes_to_file("/dev/stdout", string_to_bytes(text)) catch {
+  @fs.write_bytes_to_file("/dev/stdout", locale.encode(text)) catch {
     @fs.IOError(_) => {
       let n = text.length()
       if n > 0 && text.code_unit_at(n - 1) == '\n' {

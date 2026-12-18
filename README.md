@@ -9,15 +9,17 @@ with an emphasis on conformance testing against
 > engine, the full builtin set including `printf` formats, I/O redirection
 > (`>`, `>>`, `<`), every POSIX form of `getline`, output pipes
 > (`print | cmd`), `close()`, `fflush()` and `system()` (subprocesses on
-> native targets), a CLI and an embeddable library API. CI runs 101 unit
+> native targets), a CLI and an embeddable library API. CI runs 109 unit
 > tests on wasm/wasm-gc/js/native and a differential conformance suite
-> against `original-awk`: 31 of 31 suites pass byte for byte, including
-> `T.utf`, `T.utfre` and `T.utf8bad` for UTF-8 character semantics (the
-> skipped suites and the reasons are listed in
-> [conformance/README.md](conformance/README.md)). gawk extensions
-> (`gensub`, `FPAT`, coprocesses, CSV mode, ...) are out of scope. The
-> runtime locale is fixed to UTF-8; switching to non-UTF-8 legacy locales
-> is outside the supported locale profile (see [Limitations](#limitations)).
+> against `original-awk`: 33 of 33 suites pass byte for byte, including
+> `T.utf`, `T.utfre`, `T.utf8bad` and `T.latin1` (the skipped suites and the
+> reasons are listed in [conformance/README.md](conformance/README.md)).
+> Locale semantics follow POSIX.1-2017: `LC_CTYPE`, `LC_COLLATE` and
+> `LC_NUMERIC` are resolved from `LC_ALL`, the category variables and `LANG`
+> through built-in deterministic locale profiles, with a self-checking
+> `conformance/locale.sh` suite covering character handling, collation,
+> numeric formatting and diagnostics. gawk extensions (`gensub`, `FPAT`,
+> coprocesses, CSV mode, ...) are out of scope.
 
 ## Why
 
@@ -28,7 +30,7 @@ layer for MoonBit applications. mooncakes already has
 (record/CSV processing; its README says it is not POSIX/GNU AWK
 compatible and leaves files, pipes and stdio to a Node host) and
 `cli/awk` (a MoonX awk command built on it). MoonAWK targets the full
-POSIX.1-2017 awk scope in MoonBit under a fixed UTF-8 locale, with native
+POSIX.1-2017 awk scope in MoonBit, including locale semantics, with native
 subprocesses and byte-exact conformance evidence against The One True Awk's
 own test suite.
 
@@ -41,12 +43,27 @@ own test suite.
 - Own POSIX ERE engine (leftmost-longest match; escapes and bracket
   classes follow onetrueawk's tokenizer, including octal/hex escapes and
   reversed-range behavior).
-- UTF-8 character strings: I/O decodes UTF-8 at the boundary and encodes on
-  output, while ill-formed bytes count as one character each and round-trip
-  unchanged (like onetrueawk's `u8_rune()`). `length`, `substr`, `index`,
-  `match`/`RSTART`/`RLENGTH`, regex `.` and bracket ranges, `split` with
-  `FS=""`, `printf` widths/precision and `%c`, and `toupper`/`tolower` work
-  on characters, not bytes.
+- Locale-aware character strings: `LC_ALL`, the `LC_*` category variables
+  and `LANG` select built-in deterministic locale profiles (C/POSIX,
+  C.UTF-8, and UTF-8, Latin-1 or ASCII language locales) following the POSIX
+  precedence rules. I/O decodes and encodes bytes using `LC_CTYPE`, and
+  `length`, `substr`, `index`, `match`/`RSTART`/`RLENGTH`, regex `.` and
+  bracket ranges, `split` with `FS=""`, `printf` widths/precision and `%c`,
+  and `toupper`/`tolower` work on characters rather than bytes. Under a
+  UTF-8 profile ill-formed bytes count as one character each and round-trip
+  unchanged (like onetrueawk's `u8_rune()`); under C and single-byte
+  profiles every byte is one character.
+- `LC_COLLATE` drives string comparisons and regex bracket ranges and
+  equivalence classes: code-point order for C/C.UTF-8, and a built-in
+  multi-level language collation (accented Latin letters sort with their
+  base letter, ligatures expand, casing breaks ties) with Swedish/Finnish,
+  Danish/Norwegian and Spanish tailoring in matching language locales.
+- `LC_NUMERIC` selects the decimal separator for numeric input, string to
+  number conversion and `printf`/`OFMT`/`CONVFMT` output. Numeric strings
+  accept both `.` and the locale radix as a single decimal separator, while
+  program literals and command-line assignments always use `.` as POSIX
+  requires. `LC_MESSAGES` diagnostics are English. Locale is resolved once
+  at startup from the environment.
 - CLI (`moonawk`) and library API (`@moonawk.interpret`) on the same core.
 
 ## Layout
@@ -56,6 +73,7 @@ lexer.mbt, token.mbt   lexical layer
 ast.mbt, parser.mbt    AST and recursive-descent parser
 value.mbt, interp.mbt  runtime values and evaluator
 fmt.mbt                printf engine (also CONVFMT/OFMT)
+locale.mbt             locale profiles: charsets, collation, numeric radix
 regex.mbt              POSIX ERE engine
 builtins.mbt, case.mbt  builtin functions and Unicode case mapping
 byteio.mbt, stdin_*    UTF-8 I/O codecs and stdin adapters per target
@@ -121,13 +139,19 @@ list of known deviations.
   because the sandbox has no process API.
 - `cmd | getline` captures the command's whole output before the first
   record is read; there is no streaming from the child process.
-- Locale handling is fixed to UTF-8: strings always use UTF-8 character
-  semantics (matching the `LC_ALL=C.UTF-8` conformance run), `toupper` and
-  `tolower` apply built-in Unicode simple case mappings, and switching to
-  legacy 8-bit locales such as Latin-1 is not supported (`T.latin1` is
-  skipped). This is a limitation of the supported locale profile, not a gap
-  in the POSIX.1-2017 awk scope: the language, builtins, I/O, `getline`,
-  pipes and `system()` are implemented in full.
+- Locale profiles are built in and deterministic rather than read from the
+  host's locale archive. Names follow
+  `language[_territory][.codeset][@modifier]`: codesets UTF-8/`utf8`,
+  Latin-1 (`ISO-8859-1`/`latin1`) and ASCII are recognised, no codeset means
+  Latin-1 for language locales, and modifiers are ignored; unknown names,
+  codesets or invalid syntax fall back to the C profile for that category.
+  Collation is a built-in approximation of the UCA with Latin accent and
+  ligature tables plus sv/fi, da/nb/nn/no and es tailoring, not the full
+  locale data of glibc; `LC_MESSAGES` has an English catalog only.
+  Single-byte locales other than Latin-1 (for example KOI8-R) are not
+  modelled. Raw non-UTF-8 command-line bytes are read verbatim on POSIX
+  native builds; other targets pass arguments through the host's Unicode
+  argv.
 - Exact error-message wording is not matched to onetrueawk
   (`T.errmsg`/`T.lilly` are skipped).
 - On Windows hosts (observed with `moonrun` for the wasm-gc build), the
@@ -135,9 +159,10 @@ list of known deviations.
   `getline < "/dev/stdin"`) because `moonbitlang/x/fs` has no `/dev/stdin`.
   Writes to `/dev/stdout` and `/dev/stderr` also fail there and fall back to
   the runtime's `println`/`eprintln`: output that does not end in a newline
-  gains one, and on wasm-gc stderr output lands on stdout. Native builds use
-  the C runtime and are unaffected, and `print > file` / `print >> file` stay
-  exact through `x/fs`.
+  gains one, on wasm-gc stderr output lands on stdout, and output is
+  re-encoded as UTF-8 rather than the locale's `LC_CTYPE` bytes. Native
+  builds use the C runtime and are unaffected, and `print > file` /
+  `print >> file` stay exact through `x/fs`.
 - Standard output is buffered in memory for the whole run and written at
   exit (or on `fflush()` / when a redirect is first opened), and `print >
   file` / `print >> file` re-sync the redirected file on every write, which
@@ -159,7 +184,8 @@ details.
 
 Release `0.1.0` on mooncakes.io was packaged before the GPLv2 text for
 `beebe.tar` was added, `0.1.1` predates the UTF-8 character semantics
-described above, `0.1.2` predates the explicit POSIX.1-2017 locale-profile
-wording, and `0.1.3` predates the documentation corrections above (runnable
-library example, Windows-host stdout/stderr limitation, exact conformance
-counts); use `0.1.4` or later.
+described above, `0.1.2` predates the explicit POSIX.1-2017 target wording,
+`0.1.3` predates the documentation corrections above (runnable library
+example, Windows-host stdout/stderr limitation, exact conformance counts),
+and `0.1.4` predates the POSIX.1-2017 locale semantics (`LC_CTYPE`,
+`LC_COLLATE`, `LC_NUMERIC`); use `0.1.5` or later.

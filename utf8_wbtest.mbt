@@ -87,18 +87,30 @@ test "utf8 string builtins" {
 ///|
 test "utf8 ill-formed bytes count as characters" {
   let bad = bytes_to_string(utf8_bytes([0x61, 0xC0, 0x80, 0x62]))
+  let utf8 = Locale::c_utf8()
   inspect(
-    interpret("{ print length($0), ($0 ~ /b/), index($0, \"b\") }", bad + "\n"),
+    interpret_with_locale(
+      "{ print length($0), ($0 ~ /b/), index($0, \"b\") }",
+      bad + "\n",
+      utf8,
+    ),
     content="4 1 4\n",
   )
   inspect(
-    interpret("{ n = gsub(/./, \"+\"); print n, $0 }", bad + "\n"),
+    interpret_with_locale(
+      "{ n = gsub(/./, \"+\"); print n, $0 }",
+      bad + "\n",
+      utf8,
+    ),
     content="4 ++++\n",
   )
   let surrogate = bytes_to_string(utf8_bytes([0xED, 0xA0, 0x80]))
-  inspect(interpret("{ print length($0) }", surrogate + "\n"), content="3\n")
   inspect(
-    interpret("{ print $0 ~ /[\\ud800]/ }", surrogate + "\n"),
+    interpret_with_locale("{ print length($0) }", surrogate + "\n", utf8),
+    content="3\n",
+  )
+  inspect(
+    interpret_with_locale("{ print $0 ~ /[\\ud800]/ }", surrogate + "\n", utf8),
     content="0\n",
   )
 }
