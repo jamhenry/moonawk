@@ -21,3 +21,15 @@ fn cli_args() -> Array[String] {
   }
   out
 }
+
+///|
+fn cli_arg_bytes() -> Array[Bytes] {
+  let args = cli_args()
+  let out : Array[Bytes] = []
+  let mut i = 0
+  while i < args.length() {
+    out.push(@lib.string_to_bytes(args[i]))
+    i = i + 1
+  }
+  out
+}
