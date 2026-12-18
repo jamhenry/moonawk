@@ -29,10 +29,10 @@ Excluded from the vendor:
 
 ## How the tests work
 
-- `t.*` (about 160 files) and `p.*` (about 50 files) are regression programs.
+- `t.*` (167 files) and `p.*` (58 files) are regression programs.
   `Compare.t` / `Compare.p` run each program with a reference awk (`oldawk`)
   and with the implementation under test (`awk`), then diff the outputs.
-- `T.*` (about 30 scripts) are self-checking: they compute expected results
+- `T.*` (34 scripts) are self-checking: they compute expected results
   by independent means and print `failed` on a mismatch. `T.re` and `T.sub`
   generate and verify regular-expression and substitution cases, and the
   `T.*` drivers may spawn the interpreter as `../a.out`.
@@ -100,7 +100,7 @@ awk, including the self-checking `T.expr`, `T.re`, `T.sub`, `T.system`,
 `t.in`, `t.in1`, `t.pipe`, `p.48`, `p.49`, `p.50` regression programs:
 31 of 31 suites pass on Linux native.
 
-Two regression cases are excluded for reasons the standard leaves
+Five regression cases are excluded for reasons the standard leaves
 unspecified, not because of missing features:
 
 - `t.randk`, `p.48b` — their output depends on C `rand()` sequences, which

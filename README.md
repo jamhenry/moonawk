@@ -66,19 +66,25 @@ conformance/           vendored onetrueawk test suite and differential runner
 
 ## Usage
 
-As a library (`moon add jamhenry/moonawk`):
+As a library (`moon add jamhenry/moonawk`, plus
+`import { "jamhenry/moonawk" @moonawk }` in your package's `moon.pkg`):
 
 ```moonbit
-let out = @moonawk.interpret("$3 == \"dev\" { print $1 }", input)
+let out = @moonawk.interpret("$3 == \"dev\" { print $1 }", input) catch {
+  @moonawk.AwkError(msg) => { println(msg); "" }
+  _ => ""
+}
 ```
 
 The call runs the script fully in memory and returns the accumulated output,
-so embedding needs no process or temporary files.
+so embedding needs no process or temporary files. Syntax and runtime errors
+raise `@moonawk.AwkError(msg)`.
 
 As a CLI:
 
 ```sh
 moon build --target native --release
+# main.exe on Windows, main on Linux/macOS
 _build/native/release/build/cmd/main/main.exe '{print $1}' access.log
 ```
 
@@ -124,15 +130,21 @@ list of known deviations.
   pipes and `system()` are implemented in full.
 - Exact error-message wording is not matched to onetrueawk
   (`T.errmsg`/`T.lilly` are skipped).
-- On wasm/wasm-gc/js builds, standard input (no file operands, `-f -`,
-  `getline < "/dev/stdin"`) goes through `moonbitlang/x/fs` and
-  `/dev/stdin`, which is unavailable on Windows hosts such as `moonrun`
-  on Windows. Native builds use the C runtime and read stdin everywhere.
+- On Windows hosts (observed with `moonrun` for the wasm-gc build), the
+  wasm/wasm-gc/js builds cannot read standard input (no file operands, `-f -`,
+  `getline < "/dev/stdin"`) because `moonbitlang/x/fs` has no `/dev/stdin`.
+  Writes to `/dev/stdout` and `/dev/stderr` also fail there and fall back to
+  the runtime's `println`/`eprintln`: output that does not end in a newline
+  gains one, and on wasm-gc stderr output lands on stdout. Native builds use
+  the C runtime and are unaffected, and `print > file` / `print >> file` stay
+  exact through `x/fs`.
 - Standard output is buffered in memory for the whole run and written at
   exit (or on `fflush()` / when a redirect is first opened), and `print >
-  file` / `print >> file` re-sync the redirected file on every write.
-  Typical log-processing jobs are fine; for very large outputs or
-  redirected files prefer splitting the work or the native build.
+  file` / `print >> file` re-sync the redirected file on every write, which
+  is quadratic for many writes to one file. Typical log-processing jobs are
+  fine; for very large outputs call `fflush()` periodically, split the work,
+  or stream through `print | cmd`, and write large redirected files in
+  smaller batches.
 
 ## License
 
@@ -147,5 +159,7 @@ details.
 
 Release `0.1.0` on mooncakes.io was packaged before the GPLv2 text for
 `beebe.tar` was added, `0.1.1` predates the UTF-8 character semantics
-described above, and `0.1.2` predates the explicit POSIX.1-2017
-locale-profile wording; use `0.1.3` or later.
+described above, `0.1.2` predates the explicit POSIX.1-2017 locale-profile
+wording, and `0.1.3` predates the documentation corrections above (runnable
+library example, Windows-host stdout/stderr limitation, exact conformance
+counts); use `0.1.4` or later.

@@ -11,7 +11,7 @@
 
 name = "jamhenry/moonawk"
 
-version = "0.1.3"
+version = "0.1.4"
 
 readme = "README.md"
 
@@ -23,7 +23,7 @@ keywords = [ "awk", "interpreter", "text-processing", "posix" ]
 
 preferred_target = "wasm"
 
-description = "A POSIX AWK interpreter in MoonBit"
+description = "A POSIX.1-2017 AWK interpreter in MoonBit"
 
 import {
   "moonbitlang/x@0.5.10",
