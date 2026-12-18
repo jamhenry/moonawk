@@ -52,6 +52,11 @@ test as `../a.out` there, because the self-checking suites spawn it by that
 onetrueawk build path. A C compiler (`cc`) is required to build the `echo`
 helper.
 
+The target specification is POSIX.1-2017 (IEEE Std 1003.1-2017). The
+implementation fixes its runtime locale to UTF-8, which is the pinned
+`LC_ALL=C.UTF-8` used by the harness; other locales, such as the Latin-1
+locale exercised by `T.latin1`, are outside the supported locale profile.
+
 ## Subprocess features
 
 Native builds implement the POSIX subprocess features:
@@ -73,14 +78,13 @@ and pipe operations raise
 
 ## Skips
 
-By default the harness leaves out five `T.*` suites that fall outside the
-POSIX scope:
+By default the harness leaves out five `T.*` suites:
 
 - `T.csv` — gawk's non-POSIX CSV mode;
 - `T.errmsg` — asserts exact error-message wording;
 - `T.lilly` — diffs syntax-diagnostic wording against the awk on `PATH`;
 - `T.gawk` — gawk-adapted expectations;
-- `T.latin1` — 8-bit Latin-1 locale.
+- `T.latin1` — 8-bit Latin-1 locale, outside the fixed UTF-8 locale profile.
 
 Strings use UTF-8 character semantics under the pinned `LC_ALL=C.UTF-8`
 locale: `length`, `substr`, `index`, `match`/`RSTART`/`RLENGTH`, regex `.`,

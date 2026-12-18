@@ -1,7 +1,8 @@
 # MoonAWK
 
-A POSIX AWK interpreter written in MoonBit, with an emphasis on
-conformance testing against [The One True Awk](https://github.com/onetrueawk/awk).
+A POSIX.1-2017 (IEEE Std 1003.1-2017) awk interpreter written in MoonBit,
+with an emphasis on conformance testing against
+[The One True Awk](https://github.com/onetrueawk/awk).
 
 > Status: December 2026. The core language is complete: hand-written lexer
 > and parser, tree-walking interpreter with AWK value semantics, a POSIX ERE
@@ -14,7 +15,9 @@ conformance testing against [The One True Awk](https://github.com/onetrueawk/awk
 > `T.utf`, `T.utfre` and `T.utf8bad` for UTF-8 character semantics (the
 > skipped suites and the reasons are listed in
 > [conformance/README.md](conformance/README.md)). gawk extensions
-> (`gensub`, `FPAT`, coprocesses, CSV mode, ...) are out of scope.
+> (`gensub`, `FPAT`, coprocesses, CSV mode, ...) are out of scope. The
+> runtime locale is fixed to UTF-8; switching to non-UTF-8 legacy locales
+> is outside the supported locale profile (see [Limitations](#limitations)).
 
 ## Why
 
@@ -25,8 +28,9 @@ layer for MoonBit applications. mooncakes already has
 (record/CSV processing; its README says it is not POSIX/GNU AWK
 compatible and leaves files, pipes and stdio to a Node host) and
 `cli/awk` (a MoonX awk command built on it). MoonAWK targets the full
-POSIX scope in MoonBit, with native subprocesses and byte-exact
-conformance evidence against The One True Awk's own test suite.
+POSIX.1-2017 awk scope in MoonBit under a fixed UTF-8 locale, with native
+subprocesses and byte-exact conformance evidence against The One True Awk's
+own test suite.
 
 ## Design
 
@@ -92,7 +96,8 @@ moon test --target all
 moon fmt --check
 ```
 
-Conformance (Linux, with `original-awk` installed and `LC_ALL=C.UTF-8`):
+Conformance against POSIX.1-2017 (IEEE Std 1003.1-2017) (Linux, with
+`original-awk` installed and `LC_ALL=C.UTF-8`):
 
 ```sh
 conformance/run.sh path/to/moonawk
@@ -112,8 +117,11 @@ list of known deviations.
   record is read; there is no streaming from the child process.
 - Locale handling is fixed to UTF-8: strings always use UTF-8 character
   semantics (matching the `LC_ALL=C.UTF-8` conformance run), `toupper` and
-  `tolower` apply built-in Unicode simple case mappings, and legacy 8-bit
-  locales such as Latin-1 are not supported (`T.latin1` is skipped).
+  `tolower` apply built-in Unicode simple case mappings, and switching to
+  legacy 8-bit locales such as Latin-1 is not supported (`T.latin1` is
+  skipped). This is a limitation of the supported locale profile, not a gap
+  in the POSIX.1-2017 awk scope: the language, builtins, I/O, `getline`,
+  pipes and `system()` are implemented in full.
 - Exact error-message wording is not matched to onetrueawk
   (`T.errmsg`/`T.lilly` are skipped).
 - On wasm/wasm-gc/js builds, standard input (no file operands, `-f -`,
@@ -138,5 +146,6 @@ and `beebe/COPYING` inside the archive. See `THIRD_PARTY_NOTICES.md` for
 details.
 
 Release `0.1.0` on mooncakes.io was packaged before the GPLv2 text for
-`beebe.tar` was added, and `0.1.1` predates the UTF-8 character semantics
-described above; use `0.1.2` or later.
+`beebe.tar` was added, `0.1.1` predates the UTF-8 character semantics
+described above, and `0.1.2` predates the explicit POSIX.1-2017
+locale-profile wording; use `0.1.3` or later.
