@@ -15,6 +15,25 @@ pub fn read_command_bytes(
 }
 
 ///|
+fn open_command_reader(
+  _cmd : String,
+  locale~ : Locale = Locale::c_utf8(),
+) -> Int32 raise AwkError {
+  let _ = locale
+  raise AwkError("command pipes are not supported on this target")
+}
+
+///|
+fn read_command_chunk(_id : Int32, _cmd : String) -> Bytes raise AwkError {
+  raise AwkError("command pipes are not supported on this target")
+}
+
+///|
+fn close_command_reader(_id : Int32) -> Int32 {
+  -1
+}
+
+///|
 pub fn open_command_writer(
   _cmd : String,
   locale~ : Locale = Locale::c_utf8(),

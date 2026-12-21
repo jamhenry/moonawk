@@ -54,6 +54,21 @@ test "utf8 decode and encode" {
 }
 
 ///|
+test "utf8 complete chunk prefix" {
+  inspect(utf8_complete_len(utf8_bytes([])), content="0")
+  inspect(utf8_complete_len(utf8_bytes([0x61, 0xC3, 0xA9])), content="3")
+  inspect(utf8_complete_len(utf8_bytes([0x61, 0xE7, 0x8E])), content="1")
+  inspect(utf8_complete_len(utf8_bytes([0xE7, 0x8E])), content="0")
+  inspect(utf8_complete_len(utf8_bytes([0xF0, 0x9F, 0x98])), content="0")
+  inspect(utf8_complete_len(utf8_bytes([0x61, 0xFF])), content="2")
+  inspect(
+    Locale::c_utf8().complete_bytes(utf8_bytes([0xE7, 0x8E])),
+    content="0",
+  )
+  inspect(Locale::posix().complete_bytes(utf8_bytes([0xE7, 0x8E])), content="2")
+}
+
+///|
 test "utf8 string builtins" {
   let zh = "现在是时候了\n"
   inspect(run_awk("{ print length($0) }", zh), content="6\n")

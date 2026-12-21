@@ -328,6 +328,16 @@ pub fn Locale::encode(self : Locale, s : String) -> Bytes {
 }
 
 ///|
+/// Length of the complete-character prefix of a raw input chunk for this
+/// locale; trailing bytes of a split character wait for the next chunk.
+fn Locale::complete_bytes(self : Locale, bytes : Bytes) -> Int32 {
+  match self.ctype {
+    Unicode => utf8_complete_len(bytes)
+    Ascii | Latin1 => bytes.length()
+  }
+}
+
+///|
 fn decode_single_byte(bytes : Bytes) -> String {
   let sb = StringBuilder()
   let mut i = 0

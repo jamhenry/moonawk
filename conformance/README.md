@@ -63,8 +63,10 @@ is a self-checking suite for `LC_CTYPE`, `LC_COLLATE`, `LC_NUMERIC` and
 
 Native builds implement the POSIX subprocess features:
 
-- `cmd | getline` runs the command through the shell and buffers its whole
-  output before the first record is read;
+- `cmd | getline` runs the command through the shell and streams its output
+  record by record for single-character `RS` (the default newline) and
+  paragraph mode (`RS=""`); a multi-character regex `RS` reads the command's
+  whole output before splitting;
 - `print | cmd` streams output to the command; `close(cmd)` finishes it
   (returning 0, or -1 when the target was never open or closing failed) and
   `fflush(cmd)` flushes without closing;

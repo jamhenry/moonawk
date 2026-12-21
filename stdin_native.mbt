@@ -131,6 +131,43 @@ pub fn read_command_bytes(
 }
 
 ///|
+/// Opens `cmd` through the shell for streaming `cmd | getline` reads.
+fn open_command_reader(
+  cmd : String,
+  locale~ : Locale = Locale::c_utf8(),
+) -> Int32 raise AwkError {
+  let cmd_bytes = string_to_byte_array(cmd, locale)
+  let id = cmd_open_ffi(cmd_bytes, cmd_bytes.length())
+  if id < 0 {
+    raise AwkError("can't open pipe '\{cmd}' for reading")
+  }
+  id
+}
+
+///|
+/// Reads the next available bytes from a command reader; empty at EOF.
+fn read_command_chunk(id : Int32, cmd : String) -> Bytes raise AwkError {
+  let buf : FixedArray[Byte] = FixedArray::make(65536, 0)
+  let n = cmd_read_chunk_ffi(id, buf, 65536)
+  if n < 0 {
+    raise AwkError("can't read pipe '\{cmd}'")
+  }
+  let out : Array[Byte] = []
+  let mut i = 0
+  while i < n {
+    out.push(buf[i])
+    i = i + 1
+  }
+  Bytes::from_array(out)
+}
+
+///|
+/// Closes a command reader and waits for the command; -1 when pclose fails.
+fn close_command_reader(id : Int32) -> Int32 {
+  cmd_close_ffi(id)
+}
+
+///|
 /// Starts `cmd` through the shell in write mode for `print | cmd`.
 pub fn open_command_writer(
   cmd : String,

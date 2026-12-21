@@ -170,6 +170,7 @@ fn Interp::call_builtin(
     "system" => {
       let cmd = self.arg_str(args, 0)
       self.flush_stdout()
+      self.flush_redirect_buffers()
       VNum(run_system_command(cmd, locale=self.locale).to_double())
     }
     "close" => {

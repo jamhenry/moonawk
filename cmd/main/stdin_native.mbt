@@ -1,4 +1,9 @@
 ///|
+fn cli_stream_stdout() -> Bool {
+  true
+}
+
+///|
 fn read_program_stdin(loc : @lib.Locale) -> String {
   let data = @lib.read_stdin_bytes() catch {
     @lib.AwkError(msg) => {

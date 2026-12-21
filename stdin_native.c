@@ -50,10 +50,10 @@ MOONBIT_FFI_EXPORT int32_t moonawk_write_stdout(uint8_t *buf, int32_t len) {
   return ferror(stdout) ? -1 : 0;
 }
 
-// Command pipes: `cmd | getline` reads through "r" handles, `print | cmd`
-// writes through "w" handles. The awk side reads input commands eagerly
-// (mirroring the file streams); close() follows onetrueawk: 0 on success,
-// -1 when pclose() fails.
+// Command pipes: `cmd | getline` reads through "r" handles (streamed with
+// read(2) so partial output is available before the buffer fills), and
+// `print | cmd` writes through "w" handles. close() follows onetrueawk:
+// 0 on success, -1 when pclose() fails.
 
 #define MOONAWK_CMD_SLOTS 8
 
@@ -92,16 +92,29 @@ MOONBIT_FFI_EXPORT int32_t moonawk_cmd_open_w(uint8_t *cmd, int32_t len) {
 
 MOONBIT_FFI_EXPORT int32_t moonawk_cmd_read(int32_t id, uint8_t *buf,
                                             int32_t len) {
-  size_t n;
+  int fd;
   if (id < 0 || id >= MOONAWK_CMD_SLOTS || moonawk_cmds[id] == NULL)
     return -1;
-  n = fread(buf, 1, (size_t)len, moonawk_cmds[id]);
-  if (n == 0) {
-    if (ferror(moonawk_cmds[id]))
-      return -1;
-    return 0;
+#ifdef _WIN32
+  fd = _fileno(moonawk_cmds[id]);
+  if (fd < 0)
+    return -1;
+  {
+    int n = _read(fd, buf, (unsigned)len);
+    return n < 0 ? -1 : (int32_t)n;
   }
-  return (int32_t)n;
+#else
+  fd = fileno(moonawk_cmds[id]);
+  if (fd < 0)
+    return -1;
+  {
+    ssize_t n;
+    do {
+      n = read(fd, buf, (size_t)len);
+    } while (n < 0 && errno == EINTR);
+    return n < 0 ? -1 : (int32_t)n;
+  }
+#endif
 }
 
 MOONBIT_FFI_EXPORT int32_t moonawk_cmd_close(int32_t id) {

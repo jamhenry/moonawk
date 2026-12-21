@@ -58,6 +58,42 @@ pub fn bytes_to_string(bytes : Bytes) -> String {
 }
 
 ///|
+/// Length of the longest prefix of `bytes` that ends on a complete UTF-8
+/// character. A trailing partial sequence is left for the next chunk.
+fn utf8_complete_len(bytes : Bytes) -> Int32 {
+  let n = bytes.length()
+  if n == 0 {
+    return 0
+  }
+  let mut i = n - 1
+  let mut back = 0
+  while i >= 0 && back < 3 && (bytes[i].to_int() & 0xC0) == 0x80 {
+    i = i - 1
+    back = back + 1
+  }
+  if i < 0 {
+    return n
+  }
+  let b = bytes[i].to_int()
+  let need = if b >= 0xC2 && b <= 0xDF {
+    2
+  } else if b >= 0xE0 && b <= 0xEF {
+    3
+  } else if b >= 0xF0 && b <= 0xF4 {
+    4
+  } else {
+    0
+  }
+  if need == 0 {
+    return n
+  }
+  if n - i < need {
+    return i
+  }
+  n
+}
+
+///|
 /// Appends the UTF-8 encoding of a code point, mapping the surrogate
 /// escapes produced by `bytes_to_string` back to their raw byte.
 fn push_utf8_bytes(bs : Array[Byte], cp : Int32) -> Unit {

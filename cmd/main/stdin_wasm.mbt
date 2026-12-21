@@ -1,4 +1,9 @@
 ///|
+fn cli_stream_stdout() -> Bool {
+  false
+}
+
+///|
 fn read_program_stdin(loc : @lib.Locale) -> String {
   let bytes = @fs.read_file_to_bytes("/dev/stdin") catch {
     @fs.IOError(msg) => {

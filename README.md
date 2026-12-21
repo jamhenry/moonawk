@@ -9,8 +9,10 @@ with an emphasis on conformance testing against
 > engine, the full builtin set including `printf` formats, I/O redirection
 > (`>`, `>>`, `<`), every POSIX form of `getline`, output pipes
 > (`print | cmd`), `close()`, `fflush()` and `system()` (subprocesses on
-> native targets), a CLI and an embeddable library API. CI runs 109 unit
-> tests on wasm/wasm-gc/js/native and a differential conformance suite
+> native targets), a CLI and an embeddable library API. Native CLI builds
+> stream standard output and `cmd | getline` records, and buffer redirected
+> files through native handles. CI runs 110 unit tests on
+> wasm/wasm-gc/js/native and a differential conformance suite
 > against `original-awk`: 33 of 33 suites pass byte for byte, including
 > `T.utf`, `T.utfre`, `T.utf8bad` and `T.latin1` (the skipped suites and the
 > reasons are listed in [conformance/README.md](conformance/README.md)).
@@ -76,7 +78,7 @@ fmt.mbt                printf engine (also CONVFMT/OFMT)
 locale.mbt             locale profiles: charsets, collation, numeric radix
 regex.mbt              POSIX ERE engine
 builtins.mbt, case.mbt  builtin functions and Unicode case mapping
-byteio.mbt, stdin_*    UTF-8 I/O codecs and stdin adapters per target
+byteio.mbt, stdin_*, redirect_*  UTF-8 I/O codecs and per-target I/O adapters
 cmd/main               CLI entry point
 examples/              runnable scenarios from the project pitch
 conformance/           vendored onetrueawk test suite and differential runner
@@ -137,8 +139,11 @@ list of known deviations.
   native build. On wasm/wasm-gc/js, `system()` returns -1 and pipe
   operations raise `command pipes are not supported on this target`,
   because the sandbox has no process API.
-- `cmd | getline` captures the command's whole output before the first
-  record is read; there is no streaming from the child process.
+- `cmd | getline` streams the command's output on native builds when `RS`
+  is a single character (the default newline) or paragraph mode (`RS=""`):
+  records are returned as soon as the command produces them. With a
+  multi-character regular-expression `RS`, the command's whole output is
+  still read before the first record is split.
 - Locale profiles are built in and deterministic rather than read from the
   host's locale archive. Names follow
   `language[_territory][.codeset][@modifier]`: codesets UTF-8/`utf8`,
@@ -163,13 +168,17 @@ list of known deviations.
   re-encoded as UTF-8 rather than the locale's `LC_CTYPE` bytes. Native
   builds use the C runtime and are unaffected, and `print > file` /
   `print >> file` stay exact through `x/fs`.
-- Standard output is buffered in memory for the whole run and written at
-  exit (or on `fflush()` / when a redirect is first opened), and `print >
-  file` / `print >> file` re-sync the redirected file on every write, which
-  is quadratic for many writes to one file. Typical log-processing jobs are
-  fine; for very large outputs call `fflush()` periodically, split the work,
-  or stream through `print | cmd`, and write large redirected files in
-  smaller batches.
+- On native builds, standard output is streamed through a bounded buffer
+  (flushed in 64K-character chunks and by `fflush()`, pipe/system commands
+  and exit), and `print > file` / `print >> file` write through buffered
+  native file handles (the first-open mode is kept until `close()`; pending
+  output is flushed in 64K-character chunks, on `fflush()`/`close()`,
+  before `system()`, commands and `getline` read files, and at exit).
+  Library runs (`interpret()`) still collect standard output in memory for
+  the returned string. On wasm/wasm-gc/js targets the in-memory fallback
+  remains: standard output is collected for the whole run and redirected
+  files are re-synced on every write, which is quadratic for many writes to
+  one file.
 
 ## License
 
@@ -188,4 +197,6 @@ described above, `0.1.2` predates the explicit POSIX.1-2017 target wording,
 `0.1.3` predates the documentation corrections above (runnable library
 example, Windows-host stdout/stderr limitation, exact conformance counts),
 and `0.1.4` predates the POSIX.1-2017 locale semantics (`LC_CTYPE`,
-`LC_COLLATE`, `LC_NUMERIC`); use `0.1.5` or later.
+`LC_COLLATE`, `LC_NUMERIC`); `0.1.5` predates the native streaming I/O
+changes above (bounded stdout buffering, buffered redirected files and
+streaming `cmd | getline`); use `0.1.6` or later.

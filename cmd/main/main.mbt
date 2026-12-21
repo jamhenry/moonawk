@@ -312,7 +312,13 @@ fn run_awk(
       @env.exit(2)
     }
   }
-  let interp = @lib.Interp::new(prog, operands, argv0~, locale=loc)
+  let interp = @lib.Interp::new(
+    prog,
+    operands,
+    argv0~,
+    locale=loc,
+    stream_stdout=cli_stream_stdout(),
+  )
   if fs is Some(f) {
     let sep = if f == "t" { "\t" } else { f }
     interp.assign_global("FS", sep) catch {

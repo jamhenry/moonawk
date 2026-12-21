@@ -10,5 +10,7 @@ options(
   targets: {
     "stdin_native.mbt": [ "native" ],
     "stdin_wasm.mbt": [ "wasm", "wasm-gc", "js" ],
+    "redirect_native.mbt": [ "native" ],
+    "redirect_fallback.mbt": [ "wasm", "wasm-gc", "js" ],
   },
 )

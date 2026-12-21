@@ -29,12 +29,35 @@ priv struct RedirectBuf {
   append : Bool
   /// Characters already copied to disk by an append-mode sync.
   mut written : Int32
+  /// Buffered characters not yet written through `handle`.
+  mut pending : Int32
+  handle : RedirectHandle?
+}
+
+///|
+priv struct PipeState {
+  id : Int32
+  cmd : String
+  mut eof : Bool
+  mut closed : Bool
+  mut status : Int32
+  mut pending : Array[Byte]
+}
+
+///|
+fn PipeState::finish_reader(self : PipeState) -> Int32 {
+  if !self.closed {
+    self.closed = true
+    self.status = close_command_reader(self.id)
+  }
+  self.status
 }
 
 ///|
 priv struct InputStream {
-  chars : Array[Char]
+  mut chars : Array[Char]
   mut offset : Int32
+  pipe : PipeState?
 }
 
 ///|
@@ -58,10 +81,11 @@ pub struct Interp {
   priv mut record_ofs : String
   priv mut seen_file_operand : Bool
   priv out_buf : StringBuilder
+  priv mut out_pending : Int32
+  priv stream_stdout : Bool
   priv redirs : Map[String, RedirectBuf]
   priv file_streams : Map[String, InputStream]
   priv pipe_streams : Map[String, InputStream]
-  priv pipe_status : Map[String, Int32]
   priv pipe_writers : Map[String, Int32]
   priv regex_cache : Map[String, Regex]
   priv mut arg_index : Int32
@@ -81,6 +105,7 @@ pub fn Interp::new(
   operands : Array[String],
   argv0~ : String = "moonawk",
   locale~ : Locale = Locale::from_env(),
+  stream_stdout~ : Bool = false,
 ) -> Interp {
   let globals : Map[String, Value] = Map([])
   globals.set("FS", VStr(" "))
@@ -130,10 +155,11 @@ pub fn Interp::new(
     record_ofs: " ",
     seen_file_operand: false,
     out_buf: StringBuilder(),
+    out_pending: 0,
+    stream_stdout,
     redirs: Map([]),
     file_streams: Map([]),
     pipe_streams: Map([]),
-    pipe_status: Map([]),
     pipe_writers: Map([]),
     regex_cache: Map([]),
     arg_index: 1,
@@ -1105,12 +1131,17 @@ fn Interp::exec_getline(
         raise AwkError("null file name in print or getline")
       }
       if !self.pipe_streams.contains(cmd) {
-        let (data, status) = read_command_bytes(cmd, locale=self.locale)
-        self.pipe_status.set(cmd, status)
-        let stream : InputStream = {
-          chars: self.locale.decode(data).to_array(),
-          offset: 0,
+        self.flush_redirect_buffers()
+        let id = open_command_reader(cmd, locale=self.locale)
+        let p : PipeState = {
+          id,
+          cmd,
+          eof: false,
+          closed: false,
+          status: 0,
+          pending: [],
         }
+        let stream : InputStream = { chars: [], offset: 0, pipe: Some(p), }
         self.pipe_streams.set(cmd, stream)
       }
       match self.pipe_streams.get(cmd) {
@@ -1174,9 +1205,14 @@ fn Interp::getline_file(
     let content = if name == "-" {
       self.read_stdin()
     } else {
+      self.flush_redirect_buffers()
       read_disk_file(name, self.locale)
     }
-    let stream : InputStream = { chars: content.to_array(), offset: 0, }
+    let stream : InputStream = {
+      chars: content.to_array(),
+      offset: 0,
+      pipe: None,
+    }
     self.file_streams.set(name, stream)
   }
   let stream = match self.file_streams.get(name) {
@@ -1209,7 +1245,226 @@ fn Interp::next_record(
   stream : InputStream,
 ) -> String? raise AwkError {
   let rs = self.get_global_str("RS", "\n")
-  next_record_of(stream.chars, stream, rs, self.locale)
+  match stream.pipe {
+    None => next_record_of(stream.chars, stream, rs, self.locale)
+    Some(p) => self.next_pipe_record(stream, p, rs)
+  }
+}
+
+///|
+fn compact_pipe_stream(stream : InputStream) -> Unit {
+  let len = stream.chars.length()
+  let off = stream.offset
+  if off >= len {
+    stream.chars = []
+    stream.offset = 0
+  } else if off >= 65536 && off * 2 >= len {
+    let kept : Array[Char] = []
+    let mut i = off
+    while i < len {
+      kept.push(stream.chars[i])
+      i = i + 1
+    }
+    stream.chars = kept
+    stream.offset = 0
+  }
+}
+
+///|
+fn pull_pipe_chunk(
+  stream : InputStream,
+  p : PipeState,
+  locale : Locale,
+) -> Unit raise AwkError {
+  if p.eof {
+    return
+  }
+  let raw = {
+    errdefer p.finish_reader() |> ignore
+    read_command_chunk(p.id, p.cmd)
+  }
+  if raw.length() == 0 {
+    if p.pending.length() > 0 {
+      let cs = locale.decode(Bytes::from_array(p.pending)).to_array()
+      p.pending = []
+      let mut i = 0
+      while i < cs.length() {
+        stream.chars.push(cs[i])
+        i = i + 1
+      }
+    }
+    p.eof = true
+    p.finish_reader() |> ignore
+    return
+  }
+  let combined : Array[Byte] = []
+  let mut i = 0
+  while i < p.pending.length() {
+    combined.push(p.pending[i])
+    i = i + 1
+  }
+  let mut j = 0
+  while j < raw.length() {
+    combined.push(raw[j])
+    j = j + 1
+  }
+  let bytes = Bytes::from_array(combined)
+  let safe = locale.complete_bytes(bytes)
+  if safe > 0 {
+    let prefix : Array[Byte] = []
+    let mut k = 0
+    while k < safe {
+      prefix.push(bytes[k])
+      k = k + 1
+    }
+    let cs = locale.decode(Bytes::from_array(prefix)).to_array()
+    let mut i = 0
+    while i < cs.length() {
+      stream.chars.push(cs[i])
+      i = i + 1
+    }
+  }
+  let tail : Array[Byte] = []
+  let mut t = safe
+  while t < bytes.length() {
+    tail.push(bytes[t])
+    t = t + 1
+  }
+  p.pending = tail
+}
+
+///|
+fn Interp::next_pipe_record(
+  self : Interp,
+  stream : InputStream,
+  p : PipeState,
+  rs : String,
+) -> String? raise AwkError {
+  let rs_chars = rs.to_array()
+  if rs_chars.length() == 0 {
+    self.next_pipe_paragraph(stream, p)
+  } else if rs_chars.length() == 1 {
+    self.next_pipe_single(stream, p, rs_chars[0])
+  } else {
+    // Regex record separators still need the whole stream to search with
+    // absolute offsets; drain once, then split from memory.
+    while !p.eof {
+      pull_pipe_chunk(stream, p, self.locale)
+    }
+    let res = next_record_of(stream.chars, stream, rs, self.locale)
+    match res {
+      None => {
+        stream.chars = []
+        stream.offset = 0
+      }
+      Some(_) => ()
+    }
+    res
+  }
+}
+
+///|
+fn Interp::next_pipe_single(
+  self : Interp,
+  stream : InputStream,
+  p : PipeState,
+  sep : Char,
+) -> String? raise AwkError {
+  let mut scan = stream.offset
+  let mut result : String? = None
+  let mut done = false
+  while !done {
+    let n = stream.chars.length()
+    let mut i = scan
+    let mut found = false
+    while i < n {
+      if stream.chars[i] == sep {
+        found = true
+        break
+      }
+      i = i + 1
+    }
+    if found {
+      let rec = String::from_array(stream.chars[stream.offset:i])
+      stream.offset = i + 1
+      compact_pipe_stream(stream)
+      result = Some(rec)
+      done = true
+    } else if p.eof {
+      if stream.offset < n {
+        let rec = String::from_array(stream.chars[stream.offset:n])
+        stream.offset = n
+        compact_pipe_stream(stream)
+        result = Some(rec)
+      } else {
+        compact_pipe_stream(stream)
+        result = None
+      }
+      done = true
+    } else {
+      scan = i
+      pull_pipe_chunk(stream, p, self.locale)
+    }
+  }
+  result
+}
+
+///|
+fn Interp::next_pipe_paragraph(
+  self : Interp,
+  stream : InputStream,
+  p : PipeState,
+) -> String? raise AwkError {
+  let mut start = stream.offset
+  while true {
+    let n = stream.chars.length()
+    while start < n && stream.chars[start] == '\n' {
+      start = start + 1
+    }
+    if start < n {
+      break
+    }
+    if p.eof {
+      stream.offset = n
+      compact_pipe_stream(stream)
+      return None
+    }
+    pull_pipe_chunk(stream, p, self.locale)
+  }
+  let mut scan = start
+  let mut sep_end = -1
+  while true {
+    let n = stream.chars.length()
+    let mut i = scan
+    let mut found = false
+    while i + 1 < n {
+      if stream.chars[i] == '\n' && stream.chars[i + 1] == '\n' {
+        found = true
+        break
+      }
+      i = i + 1
+    }
+    if found {
+      sep_end = i
+      break
+    }
+    if p.eof {
+      break
+    }
+    scan = i
+    pull_pipe_chunk(stream, p, self.locale)
+  }
+  if sep_end >= 0 {
+    let rec = String::from_array(stream.chars[start:sep_end])
+    stream.offset = sep_end + 2
+    compact_pipe_stream(stream)
+    return Some(rec)
+  }
+  let n = stream.chars.length()
+  let rec = String::from_array(stream.chars[start:n - 1])
+  stream.offset = n
+  compact_pipe_stream(stream)
+  Some(rec)
 }
 
 ///|
@@ -1333,9 +1588,14 @@ fn Interp::open_next_source(self : Interp) -> Bool raise AwkError {
             self.stdin_used = true
             self.read_stdin()
           } else {
+            self.flush_redirect_buffers()
             read_disk_file(arg, self.locale)
           }
-          self.main_stream = Some({ chars: content.to_array(), offset: 0, })
+          self.main_stream = Some({
+            chars: content.to_array(),
+            offset: 0,
+            pipe: None,
+          })
           self.globals.set("FILENAME", VStr(name))
           self.globals.set("FNR", VNum(0.0))
           opened = true
@@ -1345,7 +1605,11 @@ fn Interp::open_next_source(self : Interp) -> Bool raise AwkError {
     } else if !self.stdin_used && !self.seen_file_operand {
       self.stdin_used = true
       let content = self.read_stdin()
-      self.main_stream = Some({ chars: content.to_array(), offset: 0, })
+      self.main_stream = Some({
+        chars: content.to_array(),
+        offset: 0,
+        pipe: None,
+      })
       self.globals.set("FILENAME", VStr("-"))
       self.globals.set("FNR", VNum(0.0))
       opened = true
@@ -1480,6 +1744,7 @@ fn parse_assignment(arg : String) -> (String, String)? {
 
 ///|
 fn Interp::flush_stdout(self : Interp) -> Unit raise AwkError {
+  self.out_pending = 0
   if !self.out_buf.is_empty() {
     let text = self.out_buf.to_string()
     self.out_buf.reset()
@@ -1490,13 +1755,27 @@ fn Interp::flush_stdout(self : Interp) -> Unit raise AwkError {
 }
 
 ///|
+/// Buffers standard output; the CLI streams it in bounded chunks on native
+/// targets while library runs collect every byte for `output()`.
+fn Interp::write_stdout_buffer(
+  self : Interp,
+  text : String,
+) -> Unit raise AwkError {
+  self.out_buf.write_string(text)
+  self.out_pending = self.out_pending + text.length()
+  if self.stream_stdout && self.out_pending >= 65536 {
+    self.flush_stdout()
+  }
+}
+
+///|
 fn Interp::output_redirected(
   self : Interp,
   redir : Redirect?,
   text : String,
 ) -> Unit raise AwkError {
   match redir {
-    None => self.out_buf.write_string(text)
+    None => self.write_stdout_buffer(text)
     Some(RFile(expr)) => {
       let name = self.eval(expr).to_str(self.convfmt(), radix=self.locale.radix)
       self.write_named_target(name, text, false)
@@ -1525,7 +1804,7 @@ fn Interp::write_named_target(
     raise AwkError("null file name in print or getline")
   }
   if name == "/dev/stdout" {
-    self.out_buf.write_string(text)
+    self.write_stdout_buffer(text)
     return
   }
   if name == "/dev/stderr" {
@@ -1538,8 +1817,10 @@ fn Interp::write_named_target(
 }
 
 ///|
-/// Like onetrueawk, every redirected print is flushed through to the file,
-/// so a command or getline that reads the file afterwards sees the data.
+/// Redirections keep the first-open mode until close(). On native targets a
+/// buffered file handle is flushed at 64K characters and at every point where
+/// the file must be visible to a command, getline, fflush() or close(); other
+/// targets keep the whole-content re-sync path.
 fn Interp::write_file_target(
   self : Interp,
   name : String,
@@ -1549,15 +1830,44 @@ fn Interp::write_file_target(
   match self.redirs.get(name) {
     Some(buf) => {
       buf.content.write_string(text)
-      sync_redirect(name, buf, self.locale)
+      buf.pending = buf.pending + text.length()
+      self.maybe_flush_redirect(name, buf)
     }
     None => {
       self.flush_stdout()
-      let buf : RedirectBuf = { content: StringBuilder(), append, written: 0, }
+      let handle = if redirect_handles_supported() {
+        let h = redirect_open(name, append)
+        Some(h)
+      } else {
+        None
+      }
+      let buf : RedirectBuf = {
+        content: StringBuilder(),
+        append,
+        written: 0,
+        pending: 0,
+        handle,
+      }
       buf.content.write_string(text)
+      buf.pending = buf.pending + text.length()
       self.redirs.set(name, buf)
-      sync_redirect(name, buf, self.locale)
+      self.maybe_flush_redirect(name, buf)
     }
+  }
+}
+
+///|
+fn Interp::maybe_flush_redirect(
+  self : Interp,
+  name : String,
+  buf : RedirectBuf,
+) -> Unit raise AwkError {
+  match buf.handle {
+    Some(_) =>
+      if buf.pending >= 65536 {
+        flush_redirect(name, buf, self.locale)
+      }
+    None => sync_redirect(name, buf, self.locale)
   }
 }
 
@@ -1574,6 +1884,7 @@ fn Interp::write_pipe_target(
     Some(id) => id
     None => {
       self.flush_stdout()
+      self.flush_redirect_buffers()
       let id = open_command_writer(name, locale=self.locale)
       self.pipe_writers.set(name, id)
       id
@@ -1581,6 +1892,69 @@ fn Interp::write_pipe_target(
   }
   if !write_command_writer(id, text, locale=self.locale) {
     raise AwkError("write error on \{name}")
+  }
+}
+
+///|
+fn flush_redirect(
+  name : String,
+  buf : RedirectBuf,
+  locale : Locale,
+) -> Unit raise AwkError {
+  let handle = match buf.handle {
+    Some(h) => h
+    None => return
+  }
+  if buf.pending <= 0 {
+    return
+  }
+  let text = buf.content.to_string()
+  buf.content.reset()
+  buf.pending = 0
+  if !redirect_write(handle, locale.encode(text)) {
+    raise AwkError("can't write file '\{name}'")
+  }
+}
+
+///|
+fn flush_redirect_target(
+  name : String,
+  buf : RedirectBuf,
+  locale : Locale,
+) -> Unit raise AwkError {
+  match buf.handle {
+    Some(_) => flush_redirect(name, buf, locale)
+    None => sync_redirect(name, buf, locale)
+  }
+}
+
+///|
+fn close_redirect_entry(
+  name : String,
+  buf : RedirectBuf,
+  locale : Locale,
+) -> Unit raise AwkError {
+  let mut msg : String? = None
+  flush_redirect_target(name, buf, locale) catch {
+    AwkError(m) => msg = Some(m)
+    _ => msg = Some("can't write file '\{name}'")
+  }
+  match buf.handle {
+    Some(h) => redirect_close(h)
+    None => ()
+  }
+  match msg {
+    Some(m) => raise AwkError(m)
+    None => ()
+  }
+}
+
+///|
+/// Flushes buffered native redirect files before a command, getline or
+/// system() may read them.
+fn Interp::flush_redirect_buffers(self : Interp) -> Unit raise AwkError {
+  if redirect_handles_supported() {
+    self.flush_files()
   }
 }
 
@@ -1614,8 +1988,8 @@ fn sync_redirect(
 }
 
 ///|
-/// fflush(name): flushes an open target; data is already on disk or in the
-/// pipe, so this only reports whether the name is open.
+/// fflush(name): flushes an open target; input streams and write pipes are
+/// already unbuffered on this side, so those only report whether open.
 fn Interp::flush_target(self : Interp, name : String) -> Bool {
   if name == "/dev/stdout" {
     self.flush_stdout() catch {
@@ -1632,7 +2006,7 @@ fn Interp::flush_target(self : Interp, name : String) -> Bool {
     self.pipe_streams.contains(name) {
     match self.redirs.get(name) {
       Some(buf) =>
-        sync_redirect(name, buf, self.locale) catch {
+        flush_redirect_target(name, buf, self.locale) catch {
           _ => return false
         }
       None => ()
@@ -1651,7 +2025,7 @@ fn Interp::flush_files(self : Interp) -> Unit raise AwkError {
   let mut i = 0
   while i < names.length() {
     match self.redirs.get(names[i]) {
-      Some(buf) => sync_redirect(names[i], buf, self.locale)
+      Some(buf) => flush_redirect_target(names[i], buf, self.locale)
       None => ()
     }
     i = i + 1
@@ -1688,12 +2062,67 @@ fn Interp::close_pipes(self : Interp) -> Unit {
 }
 
 ///|
+/// End of program: flushes and closes every redirected output file.
+fn Interp::close_redirects(self : Interp) -> Unit raise AwkError {
+  let names : Array[String] = []
+  for k, _ in self.redirs {
+    names.push(k)
+  }
+  let mut first : String? = None
+  let mut i = 0
+  while i < names.length() {
+    let name = names[i]
+    match self.redirs.get(name) {
+      Some(buf) =>
+        close_redirect_entry(name, buf, self.locale) catch {
+          AwkError(m) =>
+            match first {
+              None => first = Some(m)
+              Some(_) => ()
+            }
+          _ => ()
+        }
+      None => ()
+    }
+    self.redirs.remove(name) |> ignore
+    i = i + 1
+  }
+  match first {
+    Some(m) => raise AwkError(m)
+    None => ()
+  }
+}
+
+///|
+/// End of program: waits for every open `cmd | getline` command to finish.
+fn Interp::close_pipe_readers(self : Interp) -> Unit {
+  let cmds : Array[String] = []
+  for k, _ in self.pipe_streams {
+    cmds.push(k)
+  }
+  let mut i = 0
+  while i < cmds.length() {
+    let cmd = cmds[i]
+    match self.pipe_streams.get(cmd) {
+      Some(stream) =>
+        match stream.pipe {
+          Some(p) => p.finish_reader() |> ignore
+          None => ()
+        }
+      None => ()
+    }
+    self.pipe_streams.remove(cmd) |> ignore
+    i = i + 1
+  }
+}
+
+///|
 fn Interp::close_target(self : Interp, name : String) -> Int32 raise AwkError {
   let mut known = false
   let mut failed = false
   if self.redirs.contains(name) {
     match self.redirs.get(name) {
-      Some(buf) => sync_redirect(name, buf, self.locale)
+      Some(buf) => close_redirect_entry(name, buf, self.locale)
       None => ()
     }
     self.redirs.remove(name) |> ignore
@@ -1715,15 +2144,15 @@ fn Interp::close_target(self : Interp, name : String) -> Int32 raise AwkError {
     known = true
   }
   if self.pipe_streams.contains(name) {
+    match self.pipe_streams.get(name) {
+      Some(stream) =>
+        match stream.pipe {
+          Some(p) => if p.finish_reader() == -1 { failed = true }
+          None => ()
+        }
+      None => ()
+    }
     self.pipe_streams.remove(name) |> ignore
-    let status = match self.pipe_status.get(name) {
-      Some(s) => s
-      None => 0
-    }
-    self.pipe_status.remove(name) |> ignore
-    if status == -1 {
-      failed = true
-    }
     known = true
   }
   if name == "/dev/stdout" || name == "/dev/stderr" || name == "/dev/stdin" {
@@ -1764,8 +2193,8 @@ fn Interp::run_rules(self : Interp) -> Unit raise AwkError {
         None => {
           self.ensure_record()
           let ors = self.get_global_str("ORS", "\n")
-          self.out_buf.write_string(self.record)
-          self.out_buf.write_string(ors)
+          self.write_stdout_buffer(self.record)
+          self.write_stdout_buffer(ors)
         }
         Some(stmts) => self.exec_block(stmts)
       }
@@ -1809,7 +2238,7 @@ fn Interp::main_loop(self : Interp) -> Unit raise AwkError {
 }
 
 ///|
-pub fn Interp::run(self : Interp) -> Unit raise AwkError {
+fn Interp::run_body(self : Interp) -> Unit raise AwkError {
   let mut begin_exit = false
   try {
     for block in self.prog.begin {
@@ -1844,8 +2273,29 @@ pub fn Interp::run(self : Interp) -> Unit raise AwkError {
     ReturnSignal(_) => raise AwkError("return outside of function")
     e => raise e
   }
+}
+
+///|
+pub fn Interp::run(self : Interp) -> Unit raise AwkError {
+  errdefer {
+    self.close_pipes()
+    self.close_pipe_readers()
+    self.close_redirects() catch {
+      _ => ()
+    }
+    if self.stream_stdout {
+      self.flush_stdout() catch {
+        _ => ()
+      }
+    }
+  }
+  self.run_body()
   self.close_pipes()
-  self.flush_files()
+  self.close_pipe_readers()
+  self.close_redirects()
+  if self.stream_stdout {
+    self.flush_stdout()
+  }
 }
 
 ///|
