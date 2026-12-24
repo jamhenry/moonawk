@@ -37,10 +37,10 @@ priv struct RegexNode {
 }
 
 ///|
-pub struct Regex {
-  priv root : RegexNode
-  priv ctype : CtypeKind
-  priv collate : CollateKind
+struct Regex {
+  root : RegexNode
+  ctype : CtypeKind
+  collate : CollateKind
 }
 
 ///|

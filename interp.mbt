@@ -70,35 +70,35 @@ priv enum LValue {
 }
 
 ///|
-pub struct Interp {
-  priv prog : Program
-  priv globals : Map[String, Value]
-  priv arrays : Map[String, Map[String, Value]]
-  priv frames : Array[Frame]
-  priv mut local_seq : Int32
-  priv mut record : String
-  priv mut fields : Array[String]
-  priv mut fields_valid : Bool
-  priv mut record_valid : Bool
-  priv mut record_ofs : String
-  priv mut seen_file_operand : Bool
-  priv out_buf : StringBuilder
-  priv mut out_pending : Int32
-  priv stream_stdout : Bool
-  priv redirs : Map[String, RedirectBuf]
-  priv file_streams : Map[String, InputStream]
-  priv pipe_streams : Map[String, InputStream]
-  priv pipe_writers : Map[String, Int32]
-  priv regex_cache : Map[String, Regex]
-  priv mut arg_index : Int32
-  priv mut stdin_override : String?
-  priv mut stdin_used : Bool
-  priv mut main_stream : InputStream?
-  priv mut exit_code : Int32
-  priv range_active : Array[Bool]
-  priv mut rng_state : UInt64
-  priv mut rand_seed : Double
-  priv locale : Locale
+struct Interp {
+  prog : Program
+  globals : Map[String, Value]
+  arrays : Map[String, Map[String, Value]]
+  frames : Array[Frame]
+  mut local_seq : Int32
+  mut record : String
+  mut fields : Array[String]
+  mut fields_valid : Bool
+  mut record_valid : Bool
+  mut record_ofs : String
+  mut seen_file_operand : Bool
+  out_buf : StringBuilder
+  mut out_pending : Int32
+  stream_stdout : Bool
+  redirs : Map[String, RedirectBuf]
+  file_streams : Map[String, InputStream]
+  pipe_streams : Map[String, InputStream]
+  pipe_writers : Map[String, Int32]
+  regex_cache : Map[String, Regex]
+  mut arg_index : Int32
+  mut stdin_override : String?
+  mut stdin_used : Bool
+  mut main_stream : InputStream?
+  mut exit_code : Int32
+  range_active : Array[Bool]
+  mut rng_state : UInt64
+  mut rand_seed : Double
+  locale : Locale
 }
 
 ///|

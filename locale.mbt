@@ -19,10 +19,10 @@ priv enum CollateKind {
 }
 
 ///|
-pub struct Locale {
-  priv ctype : CtypeKind
-  priv collate : CollateKind
-  priv radix : Char
+struct Locale {
+  ctype : CtypeKind
+  collate : CollateKind
+  radix : Char
 }
 
 ///|

@@ -144,9 +144,7 @@ pub(all) enum GetlineSource {
   GPipe(Expr)
 }
 
-pub struct Interp {
-  // private fields
-}
+type Interp
 pub fn Interp::assign_global(Self, String, String) -> Unit raise AwkError
 pub fn Interp::convfmt(Self) -> String
 pub fn Interp::exit_code(Self) -> Int32
@@ -169,9 +167,7 @@ pub fn Lexer::new(String) -> Self
 pub fn Lexer::new_locale(String, Locale) -> Self
 pub fn Lexer::scan(Self) -> Token
 
-pub struct Locale {
-  // private fields
-}
+type Locale
 pub fn Locale::c_utf8() -> Self
 pub fn Locale::decode(Self, Bytes) -> String
 pub fn Locale::encode(Self, String) -> Bytes
@@ -205,9 +201,7 @@ pub(all) enum Redirect {
   RPipe(Expr)
 }
 
-pub struct Regex {
-  // private fields
-}
+type Regex
 pub fn Regex::compile(String) -> Self raise RegexError
 pub fn Regex::compile_locale(String, Locale) -> Self raise RegexError
 pub fn Regex::find(Self, String) -> (Int32, Int32)?
