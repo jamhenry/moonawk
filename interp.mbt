@@ -31,6 +31,8 @@ priv struct RedirectBuf {
   mut written : Int32
   /// Buffered characters not yet written through `handle`.
   mut pending : Int32
+  /// Whether the buffer has been written to disk at least once.
+  mut synced : Bool
   handle : RedirectHandle?
 }
 
@@ -1198,6 +1200,9 @@ fn Interp::getline_file(
     raise AwkError("null file name in print or getline")
   }
   let name = if file_name == "/dev/stdin" { "-" } else { file_name }
+  if name != "-" && !self.file_streams.contains(name) {
+    self.flush_redirect_buffers()
+  }
   if name != "-" && !@fs.path_exists(name) {
     return (false, None)
   }
@@ -1205,7 +1210,6 @@ fn Interp::getline_file(
     let content = if name == "-" {
       self.read_stdin()
     } else {
-      self.flush_redirect_buffers()
       read_disk_file(name, self.locale)
     }
     let stream : InputStream = {
@@ -1820,7 +1824,7 @@ fn Interp::write_named_target(
 /// Redirections keep the first-open mode until close(). On native targets a
 /// buffered file handle is flushed at 64K characters and at every point where
 /// the file must be visible to a command, getline, fflush() or close(); other
-/// targets keep the whole-content re-sync path.
+/// targets batch in memory and write the whole content at those sync points.
 fn Interp::write_file_target(
   self : Interp,
   name : String,
@@ -1846,6 +1850,7 @@ fn Interp::write_file_target(
         append,
         written: 0,
         pending: 0,
+        synced: false,
         handle,
       }
       buf.content.write_string(text)
@@ -1867,7 +1872,7 @@ fn Interp::maybe_flush_redirect(
       if buf.pending >= 65536 {
         flush_redirect(name, buf, self.locale)
       }
-    None => sync_redirect(name, buf, self.locale)
+    None => ()
   }
 }
 
@@ -1914,6 +1919,7 @@ fn flush_redirect(
   if !redirect_write(handle, locale.encode(text)) {
     raise AwkError("can't write file '\{name}'")
   }
+  buf.synced = true
 }
 
 ///|
@@ -1950,12 +1956,10 @@ fn close_redirect_entry(
 }
 
 ///|
-/// Flushes buffered native redirect files before a command, getline or
-/// system() may read them.
+/// Flushes buffered redirect files before a command, getline or system() may
+/// read them.
 fn Interp::flush_redirect_buffers(self : Interp) -> Unit raise AwkError {
-  if redirect_handles_supported() {
-    self.flush_files()
-  }
+  self.flush_files()
 }
 
 ///|
@@ -1964,11 +1968,16 @@ fn sync_redirect(
   buf : RedirectBuf,
   locale : Locale,
 ) -> Unit raise AwkError {
+  if buf.pending <= 0 && buf.synced {
+    return
+  }
   let all = buf.content.to_string()
   let total = all.to_array().length()
   try {
     if buf.append {
       if buf.written >= total {
+        buf.pending = 0
+        buf.synced = true
         return
       }
       let tail = String::from_array(all.to_array()[buf.written:total])
@@ -1985,6 +1994,8 @@ fn sync_redirect(
     @fs.IOError(msg) => raise AwkError("can't write file '\{name}': \{msg}")
   }
   buf.written = total
+  buf.pending = 0
+  buf.synced = true
 }
 
 ///|

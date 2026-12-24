@@ -11,7 +11,7 @@ with an emphasis on conformance testing against
 > (`print | cmd`), `close()`, `fflush()` and `system()` (subprocesses on
 > native targets), a CLI and an embeddable library API. Native CLI builds
 > stream standard output and `cmd | getline` records, and buffer redirected
-> files through native handles. CI runs 110 unit tests on
+> files through native handles. CI runs 111 unit tests on
 > wasm/wasm-gc/js/native and a differential conformance suite
 > against `original-awk`: 33 of 33 suites pass byte for byte, including
 > `T.utf`, `T.utfre`, `T.utf8bad` and `T.latin1` (the skipped suites and the
@@ -175,10 +175,13 @@ list of known deviations.
   output is flushed in 64K-character chunks, on `fflush()`/`close()`,
   before `system()`, commands and `getline` read files, and at exit).
   Library runs (`interpret()`) still collect standard output in memory for
-  the returned string. On wasm/wasm-gc/js targets the in-memory fallback
-  remains: standard output is collected for the whole run and redirected
-  files are re-synced on every write, which is quadratic for many writes to
-  one file.
+  the returned string. On wasm/wasm-gc/js targets standard output is
+  collected for the whole run, and redirected files are batched in memory
+  and written whole at `fflush()`/`close()`, before opening a
+  `getline`-read or main-input file, and at exit. Each sync rewrites the
+  accumulated content, so a loop that flushes after every line is still
+  quadratic, but ordinary writes cost one file write when the file closes
+  or the program exits.
 
 ## License
 
@@ -199,4 +202,5 @@ example, Windows-host stdout/stderr limitation, exact conformance counts),
 and `0.1.4` predates the POSIX.1-2017 locale semantics (`LC_CTYPE`,
 `LC_COLLATE`, `LC_NUMERIC`); `0.1.5` predates the native streaming I/O
 changes above (bounded stdout buffering, buffered redirected files and
-streaming `cmd | getline`); use `0.1.6` or later.
+streaming `cmd | getline`); `0.1.6` predates the wasm/wasm-gc/js redirect
+batching above; use `0.1.7` or later.

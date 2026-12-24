@@ -515,3 +515,49 @@ test "substr clamps start without shifting length" {
   inspect(run_awk("BEGIN { print substr(\"hello\", 9, 3) }", ""), content="\n")
   inspect(run_awk("BEGIN { print substr(\"hello\", 2) }", ""), content="ello\n")
 }
+
+///|
+test "redirect buffering and sync points" {
+  let name = "moonawk_redirect_buffer.tmp"
+  if @fs.path_exists(name) {
+    @fs.remove_file(name) catch {
+      _ => ()
+    }
+  }
+  defer (@fs.remove_file(name) catch { _ => () })
+  inspect(
+    run_awk(
+      "BEGIN { f = \"moonawk_redirect_buffer.tmp\"; print \"a\" > f; print \"b\" > f; r = (getline line < f); print r, line; close(f) }",
+      "",
+    ),
+    content="1 a\n",
+  )
+  inspect(@fs.read_file_to_string(name), content="a\nb\n")
+  @fs.write_bytes_to_file(name, b"old\n")
+  inspect(
+    run_awk(
+      "BEGIN { f = \"moonawk_redirect_buffer.tmp\"; print \"x\" >> f; fflush(f); print \"y\" >> f; close(f); print \"z\" >> f }",
+      "",
+    ),
+    content="",
+  )
+  inspect(@fs.read_file_to_string(name), content="old\nx\ny\nz\n")
+  inspect(
+    run_awk(
+      "BEGIN { f = \"moonawk_redirect_buffer.tmp\"; printf \"\" > f; close(f) }",
+      "",
+    ),
+    content="",
+  )
+  inspect(@fs.read_file_to_string(name), content="")
+  @fs.remove_file(name)
+  inspect(
+    run_awk(
+      "BEGIN { f = \"moonawk_redirect_buffer.tmp\"; printf \"\" > f; close(f) }",
+      "",
+    ),
+    content="",
+  )
+  assert_true(@fs.path_exists(name))
+  inspect(@fs.read_file_to_string(name), content="")
+}
