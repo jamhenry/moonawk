@@ -1250,7 +1250,7 @@ fn Interp::next_record(
 ) -> String? raise AwkError {
   let rs = self.get_global_str("RS", "\n")
   match stream.pipe {
-    None => next_record_of(stream.chars, stream, rs, self.locale)
+    None => self.next_record_of(stream.chars, stream, rs)
     Some(p) => self.next_pipe_record(stream, p, rs)
   }
 }
@@ -1355,7 +1355,7 @@ fn Interp::next_pipe_record(
     while !p.eof {
       pull_pipe_chunk(stream, p, self.locale)
     }
-    let res = next_record_of(stream.chars, stream, rs, self.locale)
+    let res = self.next_record_of(stream.chars, stream, rs)
     match res {
       None => {
         stream.chars = []
@@ -1472,11 +1472,11 @@ fn Interp::next_pipe_paragraph(
 }
 
 ///|
-fn next_record_of(
+fn Interp::next_record_of(
+  self : Interp,
   chars : Array[Char],
   stream : InputStream,
   rs : String,
-  locale : Locale,
 ) -> String? raise AwkError {
   let n = chars.length()
   if stream.offset >= n {
@@ -1521,17 +1521,24 @@ fn next_record_of(
     stream.offset = n
     Some(rec)
   } else {
-    let text = String::from_array(chars)
-    let re = Regex::compile_locale(rs, locale) catch {
-      RegexError(msg) => raise AwkError("invalid RS: \{msg}")
+    let re = match self.regex_cache.get(rs) {
+      Some(r) => r
+      None => {
+        let r = Regex::compile_locale(rs, self.locale) catch {
+          RegexError(msg) => raise AwkError("invalid RS: \{msg}")
+        }
+        self.regex_cache.set(rs, r)
+        r
+      }
     }
+    let engine = re.engine_on(chars)
     // `^` anchors only at absolute offset 0, which reproduces onetrueawk's
     // initstat rules: it is live for the first record of a file (search
     // starts at 0) and dead afterwards, since every later record resumes
     // past a separator. Empty matches are ignored like fnematch's patlen 0.
     let mut from = stream.offset
     while from <= n {
-      match re.find_from(text, from) {
+      match re.find_in(engine, from) {
         Some((s, e)) =>
           if e > s {
             let rec = String::from_array(chars[stream.offset:s])

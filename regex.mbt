@@ -565,6 +565,11 @@ fn Engine::new(
 }
 
 ///|
+fn Regex::engine_on(self : Regex, chars : Array[Char]) -> Engine {
+  { text: chars, memo: Map([]), ctype: self.ctype, collate: self.collate, }
+}
+
+///|
 fn Engine::memo_key(uid : Int32, pos : Int32) -> Int64 {
   uid.to_int64() * 4294967296L + pos.to_int64()
 }
@@ -714,7 +719,17 @@ pub fn Regex::find_from(
   text : String,
   from : Int32,
 ) -> (Int32, Int32)? {
-  let engine = Engine::new(text, self.ctype, self.collate)
+  self.find_in(Engine::new(text, self.ctype, self.collate), from)
+}
+
+///|
+/// Same search over a reusable engine so repeated searches on the same
+/// character buffer share its memo table.
+fn Regex::find_in(
+  self : Regex,
+  engine : Engine,
+  from : Int32,
+) -> (Int32, Int32)? {
   let len = engine.text.length()
   let mut start = if from < 0 { 0 } else { from }
   while start <= len {

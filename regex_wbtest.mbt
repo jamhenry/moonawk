@@ -109,3 +109,23 @@ test "case-sensitive non-ascii literals" {
   inspect(rfind("中", "a中b"), content="1,2")
   inspect(rfind("[\u4E00-\u9FFF]+", "a中文b"), content="1,3")
 }
+
+///|
+test "shared engine matches fresh searches at every offset" {
+  let patterns = [
+    "a|ab", "(ab)*", "^a", "a$", "a{0,2}", "[a-z]+", "a*", "x^a", "(a|b)c?",
+  ]
+  let texts = ["aaab ababa", "ababab", "", "a\naa"]
+  for pat in patterns {
+    let re = Regex::compile(pat) catch { _ => continue }
+    for text in texts {
+      let n = text.to_array().length()
+      let engine = re.engine_on(text.to_array())
+      let mut from = -2
+      while from <= n + 2 {
+        assert_eq(re.find_in(engine, from), re.find_from(text, from))
+        from = from + 1
+      }
+    }
+  }
+}

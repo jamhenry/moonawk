@@ -81,9 +81,10 @@ fn Interp::split_fields(
     return out
   }
   let re = self.compile_regex(sep)
+  let engine = re.engine_on(chars)
   let mut pos = 0
   while pos <= n {
-    let mut found = re.find_from(text, pos)
+    let mut found = re.find_in(engine, pos)
     if paragraph {
       let mut k = pos
       while k < n && chars[k] != '\n' {
@@ -353,13 +354,14 @@ fn substitute(
 ) -> (String, Int32) {
   let chars = text.to_array()
   let n = chars.length()
+  let engine = re.engine_on(chars)
   let sb = StringBuilder()
   let mut pos = 0
   let mut count = 0
   let mut after_nonempty = false
   let mut running = true
   while running && pos <= n {
-    match re.find_from(text, pos) {
+    match re.find_in(engine, pos) {
       None => {
         sb.write_string(String::from_array(chars[pos:n]))
         running = false

@@ -11,7 +11,7 @@ with an emphasis on conformance testing against
 > (`print | cmd`), `close()`, `fflush()` and `system()` (subprocesses on
 > native targets), a CLI and an embeddable library API. Native CLI builds
 > stream standard output and `cmd | getline` records, and buffer redirected
-> files through native handles. CI runs 111 unit tests on
+> files through native handles. CI runs 112 unit tests on
 > wasm/wasm-gc/js/native and a differential conformance suite
 > against `original-awk`: 33 of 33 suites pass byte for byte, including
 > `T.utf`, `T.utfre`, `T.utf8bad` and `T.latin1` (the skipped suites and the
