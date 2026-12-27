@@ -1,6 +1,6 @@
 ///|
-/// Redirected files stay on the whole-content re-sync path on targets
-/// without native file handles.
+/// Redirected files stay on the whole-content re-sync path on wasm and
+/// wasm-gc targets without incremental file handles.
 type RedirectHandle = Unit
 
 ///|

@@ -102,9 +102,9 @@ fn RegexParser::parse_concat(self : RegexParser) -> RegexNode raise RegexError {
         if self.depth > 0 {
           scanning = false
         } else {
-          items.push(self.parse_repeat())
+          self.push_concat(items, self.parse_repeat())
         }
-      _ => items.push(self.parse_repeat())
+      _ => self.push_concat(items, self.parse_repeat())
     }
   }
   if items.length() == 0 {
@@ -113,6 +113,109 @@ fn RegexParser::parse_concat(self : RegexParser) -> RegexNode raise RegexError {
     items[0]
   } else {
     self.mk(NConcat(items))
+  }
+}
+
+///|
+fn RegexParser::push_concat(
+  self : RegexParser,
+  items : Array[RegexNode],
+  next : RegexNode,
+) -> Unit {
+  if items.length() > 0 {
+    let last = items.length() - 1
+    match merge_repeat_kind(items[last].kind, next.kind) {
+      Some(kind) => {
+        items[last] = self.mk(kind)
+        return
+      }
+      None => ()
+    }
+  }
+  items.push(next)
+}
+
+///|
+/// Adjacent repeats of identical children span the sum of their count
+/// intervals. Unbounded max is -1; sums overflowing Int32 are not merged.
+fn merge_repeat_kind(prev : NodeKind, next : NodeKind) -> NodeKind? {
+  match (prev, next) {
+    (NRepeat(c1, min1, max1), NRepeat(c2, min2, max2)) => {
+      if min1 < 0 || min2 < 0 || max1 < -1 || max2 < -1 {
+        return None
+      }
+      if !same_regex_node(c1, c2) {
+        return None
+      }
+      let min_sum = min1.to_int64() + min2.to_int64()
+      if min_sum > 2147483647L {
+        return None
+      }
+      let max_sum = if max1 < 0 || max2 < 0 {
+        -1L
+      } else {
+        let sum = max1.to_int64() + max2.to_int64()
+        if sum > 2147483647L {
+          return None
+        }
+        sum
+      }
+      Some(NRepeat(c1, min_sum.to_int(), max_sum.to_int()))
+    }
+    _ => None
+  }
+}
+
+///|
+fn class_items_equal(a : Array[ClassItem], b : Array[ClassItem]) -> Bool {
+  if a.length() != b.length() {
+    return false
+  }
+  let mut i = 0
+  while i < a.length() {
+    let same = match (a[i], b[i]) {
+      (CChar(x), CChar(y)) => x == y
+      (CRange(l1, h1), CRange(l2, h2)) => l1 == l2 && h1 == h2
+      (CNamed(s1), CNamed(s2)) => s1 == s2
+      (CEquiv(x), CEquiv(y)) => x == y
+      _ => false
+    }
+    if !same {
+      return false
+    }
+    i = i + 1
+  }
+  true
+}
+
+///|
+fn same_regex_node(a : RegexNode, b : RegexNode) -> Bool {
+  if a.uid == b.uid {
+    return true
+  }
+  match (a.kind, b.kind) {
+    (NChar(x), NChar(y)) => x == y
+    (NAny, NAny) => true
+    (NStart, NStart) => true
+    (NEnd, NEnd) => true
+    (NEmpty, NEmpty) => true
+    (NClass(n1, i1), NClass(n2, i2)) => n1 == n2 && class_items_equal(i1, i2)
+    (NConcat(x), NConcat(y)) | (NAlt(x), NAlt(y)) => {
+      if x.length() != y.length() {
+        return false
+      }
+      let mut i = 0
+      while i < x.length() {
+        if !same_regex_node(x[i], y[i]) {
+          return false
+        }
+        i = i + 1
+      }
+      true
+    }
+    (NRepeat(c1, m1, x1), NRepeat(c2, m2, x2)) =>
+      m1 == m2 && x1 == x2 && same_regex_node(c1, c2)
+    _ => false
   }
 }
 
@@ -255,7 +358,7 @@ fn hex_digit_opt(c : Char) -> Int32? {
 fn code_to_char(n : Int32) -> Char {
   match n.to_char() {
     Some(ch) => ch
-    None => '\u{0}'
+    None => '\u{FFFD}'
   }
 }
 

@@ -1828,10 +1828,11 @@ fn Interp::write_named_target(
 }
 
 ///|
-/// Redirections keep the first-open mode until close(). On native targets a
-/// buffered file handle is flushed at 64K characters and at every point where
-/// the file must be visible to a command, getline, fflush() or close(); other
-/// targets batch in memory and write the whole content at those sync points.
+/// Redirections keep the first-open mode until close(). On native and js
+/// targets a buffered file handle is flushed at 64K characters and at every
+/// point where the file must be visible to a command, getline, fflush() or
+/// close(); wasm and wasm-gc batch in memory and write the whole content at
+/// those sync points.
 fn Interp::write_file_target(
   self : Interp,
   name : String,

@@ -560,4 +560,25 @@ test "redirect buffering and sync points" {
   )
   assert_true(@fs.path_exists(name))
   inspect(@fs.read_file_to_string(name), content="")
+  inspect(
+    run_awk(
+      "BEGIN { f = \"moonawk_redirect_buffer.tmp\"; for (i = 0; i < 20000; i++) printf \"abcd\" > f; fflush(f); printf \"middle\" >> f; for (i = 0; i < 1000; i++) printf \"efgh\" > f; close(f); print \"tail\" >> f }",
+      "",
+    ),
+    content="",
+  )
+  let expected = StringBuilder()
+  let mut i = 0
+  while i < 20000 {
+    expected.write_string("abcd")
+    i = i + 1
+  }
+  expected.write_string("middle")
+  i = 0
+  while i < 1000 {
+    expected.write_string("efgh")
+    i = i + 1
+  }
+  expected.write_string("tail\n")
+  assert_eq(@fs.read_file_to_string(name), expected.to_string())
 }

@@ -238,13 +238,16 @@ list of known deviations.
   output is flushed in 64K-character chunks, on `fflush()`/`close()`,
   before `system()`, commands and `getline` read files, and at exit).
   Library runs (`interpret()`) still collect standard output in memory for
-  the returned string. On wasm/wasm-gc/js targets standard output is
-  collected for the whole run, and redirected files are batched in memory
-  and written whole at `fflush()`/`close()`, before opening a
-  `getline`-read or main-input file, and at exit. Each sync rewrites the
-  accumulated content, so a loop that flushes after every line is still
-  quadratic, but ordinary writes cost one file write when the file closes
-  or the program exits.
+  the returned string. On js targets standard output is collected for the
+  whole run, while redirected files use buffered file handles (via Node.js
+  `fs`, requiring Node.js 20.16+/22.3+) flushed on the same points as native
+  handles. On wasm/wasm-gc targets standard output is collected for the
+  whole run, and redirected files are batched in memory and written whole
+  at `fflush()`/`close()`, before opening a `getline`-read or main-input
+  file, and at exit. Each wasm/wasm-gc sync rewrites the accumulated
+  content, so a loop that flushes after every line is still quadratic, but
+  ordinary writes cost one file write when the file closes or the program
+  exits.
 
 ## License
 
@@ -267,5 +270,7 @@ and `0.1.4` predates the POSIX.1-2017 locale semantics (`LC_CTYPE`,
 changes above (bounded stdout buffering, buffered redirected files and
 streaming `cmd | getline`); `0.1.6` predates the wasm/wasm-gc/js redirect
 batching above; `0.1.7` predates the regex engine reuse and the blackbox
-public API tests added since; and `0.1.8` predates the `interpret` and
-`interpret_with_locale` API doc-tests; use `0.1.9` or later.
+public API tests added since; `0.1.8` predates the `interpret` and
+`interpret_with_locale` API doc-tests; and `0.1.9` predates js file-handle
+redirects and the regex repeat merging and invalid-code-point escape
+fallback; use `0.1.10` or later.

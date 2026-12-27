@@ -63,6 +63,60 @@ test "quantifiers" {
   inspect(rfind("(ab)+c", "xababc"), content="1,6")
   inspect(rfind("a*b", "aaab"), content="0,4")
   inspect(rfind("colou?r", "color"), content="0,5")
+  inspect(rfind("a*a*a*a*b", "aaab"), content="0,4")
+  inspect(rfind("a*a*a*a*b", "aaaa"), content="none")
+  inspect(rfind("a{2}a{3}", "aaaaa"), content="0,5")
+  inspect(rfind("a{2}a{3}", "aaaa"), content="none")
+  inspect(rfind("a*b*", "aaabbb"), content="0,6")
+  let pairs = [
+    ("a*a*a*a*b", "a*()a*()a*()a*b"),
+    ("a{2}a{3}a{1,2}", "a{2}()a{3}()a{1,2}"),
+    ("a{1,2}a{2,3}b", "a{1,2}()a{2,3}b"),
+    ("a+aa*a", "a+()a()a*()a"),
+    ("[ab]{1,2}[ab]*a", "[ab]{1,2}()[ab]*()a"),
+    ("[ab]{1,2}[cd]*", "[ab]{1,2}()[cd]*"),
+    ("(ab){1,2}(ab){2,3}", "(ab){1,2}()(ab){2,3}"),
+    ("a{0}a{0}", "a{0}()a{0}"),
+  ]
+  let samples = [
+    "", "a", "aa", "aaa", "aaaa", "aaaaa", "aaaaaa", "aaaaaaa", "b", "ab", "aab",
+    "aaab", "aaaab", "aaaaaab", "abba", "abababab", "abaabb", "bbbabaa",
+  ]
+  try {
+    match Regex::compile("a{2}a{3}").root.kind {
+      NRepeat(_, min, max) => assert_true(min == 5 && max == 5)
+      _ => assert_true(false)
+    }
+    match Regex::compile("a*a*a*a*b").root.kind {
+      NConcat(items) => assert_eq(items.length(), 2)
+      _ => assert_true(false)
+    }
+    match Regex::compile("a{2}b{3}").root.kind {
+      NConcat(items) => assert_eq(items.length(), 2)
+      _ => assert_true(false)
+    }
+    match Regex::compile("a{2147483647}a{2}").root.kind {
+      NConcat(items) => assert_eq(items.length(), 2)
+      _ => assert_true(false)
+    }
+    for pair in pairs {
+      let merged_re = Regex::compile(pair.0)
+      let ref_re = Regex::compile(pair.1)
+      for text in samples {
+        let mut from = 0
+        while from <= 2 {
+          assert_eq(
+            merged_re.find_from(text, from),
+            ref_re.find_from(text, from),
+          )
+          from = from + 1
+        }
+      }
+    }
+  } catch {
+    RegexError(_) => assert_true(false)
+    _ => assert_true(false)
+  }
 }
 
 ///|
@@ -71,6 +125,12 @@ test "escapes" {
   inspect(rfind("a\\.b", "axb"), content="none")
   inspect(rfind("\\|", "a|b"), content="1,2")
   inspect(rfind("\\[x\\]", "[x]"), content="0,3")
+  inspect(rfind("\\u41", "A"), content="0,1")
+  inspect(rfind("\\u1F600", "\u{1F600}"), content="0,1")
+  inspect(rfind("\\u110000", "\u{FFFD}"), content="0,1")
+  inspect(rfind("\\uD800", "\u{FFFD}"), content="0,1")
+  inspect(rfind("\\x00", "\u{0}"), content="0,1")
+  inspect(rfind("\\000", "\u{0}"), content="0,1")
 }
 
 ///|
