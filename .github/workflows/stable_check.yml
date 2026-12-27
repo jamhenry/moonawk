@@ -32,6 +32,10 @@ jobs:
       - name: moon check
         run: moon check --deny-warn
 
+      - name: moon build
+        run: |
+          moon build --target all --release
+
       - name: format diff
         run: |
           moon fmt
@@ -67,6 +71,22 @@ jobs:
       - name: Build native CLI
         run: |
           moon build cmd/main --target native --release
+
+      - name: Verify examples and README commands match documented outputs
+        run: |
+          bin=$(find "$PWD/_build/native/release" -type f -name 'main' | head -1)
+          echo "moonawk binary: $bin"
+          diff -u <(printf '2 10.0.0.7\n1 10.0.0.9\n') <("$bin" '{c[$1]++} END {for (k in c) print c[k], k}' examples/logagg/access.log | sort -rn)
+          diff -u <(printf 'id,score\n1,90\n2,85\n') <("$bin" '!seen[$0]++' examples/csv/users.csv)
+          moon run examples/embed --target native --release > embed_example.out
+          diff -u <(printf 'tooling/cli\n') embed_example.out
+          diff -u <(printf '10.0.0.7\n10.0.0.9\n10.0.0.7\n') <("$bin" '{print $1}' examples/logagg/access.log)
+          moon run cmd/main --target native --release -- '{print $1}' examples/logagg/access.log > run_cli.out
+          diff -u <(printf '10.0.0.7\n10.0.0.9\n10.0.0.7\n') run_cli.out
+          moon build cmd/main --target wasm-gc --release
+          moonrun _build/wasm-gc/release/build/cmd/main/main.wasm '{print $1}' examples/logagg/access.log > wasm_cli.out
+          diff -u <(printf '10.0.0.7\n10.0.0.9\n10.0.0.7\n') wasm_cli.out
+          rm -f embed_example.out run_cli.out wasm_cli.out
 
       - name: Run differential conformance suite
         run: |

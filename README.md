@@ -11,7 +11,7 @@ with an emphasis on conformance testing against
 > (`print | cmd`), `close()`, `fflush()` and `system()` (subprocesses on
 > native targets), a CLI and an embeddable library API. Native CLI builds
 > stream standard output and `cmd | getline` records, and buffer redirected
-> files through native handles. CI runs 112 unit tests on
+> files through native handles. CI runs 116 unit tests on
 > wasm/wasm-gc/js/native and a differential conformance suite
 > against `original-awk`: 33 of 33 suites pass byte for byte, including
 > `T.utf`, `T.utfre`, `T.utf8bad` and `T.latin1` (the skipped suites and the
@@ -84,46 +84,108 @@ examples/              runnable scenarios from the project pitch
 conformance/           vendored onetrueawk test suite and differential runner
 ```
 
+## Installation
+
+Requires a MoonBit toolchain with `moonc` 1.0.0-rc3 or newer
+(`moon version --all` to check; CI builds and tests on `moonc` 1.0.0-rc3).
+
+To use MoonAWK as a library in another MoonBit module:
+
+```sh
+moon add jamhenry/moonawk
+```
+
+Then add `"jamhenry/moonawk" @moonawk` to `import` in your package's
+`moon.pkg` (see `examples/embed/moon.pkg` for a complete manifest).
+
+To build the `moonawk` CLI from a source checkout:
+
+```sh
+git clone https://github.com/jamhenry/moonawk.git
+cd moonawk
+moon build cmd/main --target native --release   # native binary (C toolchain / MSVC)
+moon build cmd/main --target wasm-gc --release   # wasm-gc binary, runs under moonrun
+```
+
 ## Usage
 
-As a library (`moon add jamhenry/moonawk`, plus
-`import { "jamhenry/moonawk" @moonawk }` in your package's `moon.pkg`):
+As a library (with `import { "jamhenry/moonawk" @moonawk }` in `moon.pkg`):
 
 ```moonbit
+let input = "moonbitlang/x 0.5.10 runtime\n" +
+  "moonbitlang/core 0.6.0 runtime\n" +
+  "tooling/cli 1.2.0 dev\n"
 let out = @moonawk.interpret("$3 == \"dev\" { print $1 }", input) catch {
-  @moonawk.AwkError(msg) => { println(msg); "" }
+  @moonawk.AwkError(msg) => {
+    println(msg)
+    ""
+  }
   _ => ""
 }
 ```
 
-The call runs the script fully in memory and returns the accumulated output,
-so embedding needs no process or temporary files. Syntax and runtime errors
-raise `@moonawk.AwkError(msg)`.
+Here `out` is `"tooling/cli\n"`; this exact snippet is checked by the
+`README library example` test in `moonawk_test.mbt`. The call runs the
+script fully in memory and returns the accumulated output, so embedding
+needs no process or temporary files. Syntax and runtime errors raise
+`@moonawk.AwkError(msg)`. `interpret_with_locale(program, input, locale)`
+takes an explicit `Locale` profile instead of reading locale variables
+from the process environment like `interpret`.
 
-As a CLI:
+As a CLI, build and run against the bundled sample data:
 
 ```sh
-moon build --target native --release
-# main.exe on Windows, main on Linux/macOS
-_build/native/release/build/cmd/main/main.exe '{print $1}' access.log
+moon build cmd/main --target native --release
+# on Linux/macOS:
+_build/native/release/build/cmd/main/main '{print $1}' examples/logagg/access.log
+# on Windows:
+_build/native/release/build/cmd/main/main.exe '{print $1}' examples/logagg/access.log
 ```
 
-The CLI also builds for the other targets: `moon build --target js
---release` produces a Node entry point (`node .../cmd/main/main.js '...'`),
-and the wasm-gc build runs under `moonrun`. See
-[examples/](examples/README.md) for the log-aggregation, embedded and
-CSV de-duplication scenarios.
+Expected output:
+
+```text
+10.0.0.7
+10.0.0.9
+10.0.0.7
+```
+
+Or run without a separate build step (`--` passes the rest as awk arguments):
+
+```sh
+moon run cmd/main --target native --release -- '{print $1}' examples/logagg/access.log
+```
+
+The wasm-gc build runs under `moonrun`, and file operands work on Windows too
+(only reading from stdin is unavailable there; see Limitations):
+
+```sh
+moon build cmd/main --target wasm-gc --release
+moonrun _build/wasm-gc/release/build/cmd/main/main.wasm '{print $1}' examples/logagg/access.log
+```
+
+It also builds for js: `moon build cmd/main --target js --release` produces
+a Node.js entry point (`node _build/js/release/build/cmd/main/main.js '...'`).
+See [examples/](examples/README.md) for the log-aggregation, embedded and
+CSV de-duplication scenarios. CI runs all three scenarios and checks the
+quick-start outputs above on Linux on every push.
 
 ## Testing
 
 ```sh
 moon check --deny-warn
+moon build --target all --release
 moon test --target all
 moon fmt --check
 ```
 
-Conformance against POSIX.1-2017 (IEEE Std 1003.1-2017) (Linux, with
-`original-awk` installed and `LC_ALL=C.UTF-8`):
+On a host without a native C toolchain or Node.js, pass `--target wasm-gc` or
+`--target wasm` to `moon test` instead of `--target all`. CI runs `moon check`,
+a release `moon build --target all`, `moon test --target all` (debug and
+release) on Linux, macOS and Windows, plus the native Linux checks below.
+
+Conformance against POSIX.1-2017 (IEEE Std 1003.1-2017), on Linux with
+`original-awk` installed and `LC_ALL=C.UTF-8`:
 
 ```sh
 conformance/run.sh path/to/moonawk
@@ -203,4 +265,5 @@ and `0.1.4` predates the POSIX.1-2017 locale semantics (`LC_CTYPE`,
 `LC_COLLATE`, `LC_NUMERIC`); `0.1.5` predates the native streaming I/O
 changes above (bounded stdout buffering, buffered redirected files and
 streaming `cmd | getline`); `0.1.6` predates the wasm/wasm-gc/js redirect
-batching above; use `0.1.7` or later.
+batching above; and `0.1.7` predates the regex engine reuse and the
+blackbox public API tests added since; use `0.1.8` or later.
