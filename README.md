@@ -9,19 +9,22 @@ with an emphasis on conformance testing against
 > engine, the full builtin set including `printf` formats, I/O redirection
 > (`>`, `>>`, `<`), every POSIX form of `getline`, output pipes
 > (`print | cmd`), `close()`, `fflush()` and `system()` (subprocesses on
-> native targets), a CLI and an embeddable library API. Native CLI builds
-> stream standard output and `cmd | getline` records, and buffer redirected
-> files through native handles. CI runs 118 tests (116 unit tests and 2 API doc-tests) on
-> wasm/wasm-gc/js/native and a differential conformance suite
-> against `original-awk`: 33 of 33 suites pass byte for byte, including
-> `T.utf`, `T.utfre`, `T.utf8bad` and `T.latin1` (the skipped suites and the
-> reasons are listed in [conformance/README.md](conformance/README.md)).
+> native targets), a CLI and an embeddable library API. Native and Node.js
+> CLI builds stream standard output in bounded chunks (native `cmd | getline`
+> also streams records), and native, Node.js and wasm builds buffer
+> redirected files through file handles. CI runs 118 tests (116 unit tests
+> and 2 API doc-tests) on wasm/wasm-gc/js/native and a differential
+> conformance suite against `original-awk`: 33 of 33 suites pass byte for
+> byte, including `T.utf`, `T.utfre`, `T.utf8bad` and `T.latin1` (the skipped
+> suites and the reasons are listed in
+> [conformance/README.md](conformance/README.md)).
 > Locale semantics follow POSIX.1-2017: `LC_CTYPE`, `LC_COLLATE` and
 > `LC_NUMERIC` are resolved from `LC_ALL`, the category variables and `LANG`
 > through built-in deterministic locale profiles, with a self-checking
 > `conformance/locale.sh` suite covering character handling, collation,
-> numeric formatting and diagnostics. gawk extensions (`gensub`, `FPAT`,
-> coprocesses, CSV mode, ...) are out of scope.
+> numeric formatting and diagnostics. `FPAT` field splitting is supported
+> (see Design); other gawk extensions (`gensub`, coprocesses, CSV mode, ...)
+> are out of scope.
 
 ## Why
 
@@ -39,7 +42,10 @@ own test suite.
 ## Design
 
 - Hand-written lexer with AWK's context-sensitive regex/division rule.
-- Recursive-descent parser producing a small AST.
+- Recursive-descent parser producing a small AST, with a static context pass
+  rejecting `next`/`nextfile` inside functions or in `BEGIN`/`END`,
+  `break`/`continue` outside loops, and `return` outside functions before
+  any block runs (CLI exit status 2).
 - Tree-walking interpreter with explicit AWK value semantics
   (uninitialized / number / string / strnum).
 - Own POSIX ERE engine (leftmost-longest match; escapes and bracket
@@ -47,8 +53,8 @@ own test suite.
   reversed-range behavior).
 - Locale-aware character strings: `LC_ALL`, the `LC_*` category variables
   and `LANG` select built-in deterministic locale profiles (C/POSIX,
-  C.UTF-8, and UTF-8, Latin-1 or ASCII language locales) following the POSIX
-  precedence rules. I/O decodes and encodes bytes using `LC_CTYPE`, and
+  C.UTF-8, and UTF-8, Latin-1, KOI8-R or ASCII language locales) following
+  the POSIX precedence rules. I/O decodes and encodes bytes using `LC_CTYPE`,
   `length`, `substr`, `index`, `match`/`RSTART`/`RLENGTH`, regex `.` and
   bracket ranges, `split` with `FS=""`, `printf` widths/precision and `%c`,
   and `toupper`/`tolower` work on characters rather than bytes. Under a
@@ -66,6 +72,19 @@ own test suite.
   program literals and command-line assignments always use `.` as POSIX
   requires. `LC_MESSAGES` diagnostics are English. Locale is resolved once
   at startup from the environment.
+- `FPAT` field splitting: after `FPAT` is assigned (and its value is not
+  `""`), fields are the non-empty, non-overlapping matches of the `FPAT`
+  regular expression, with unmatched text between matches skipped. The last
+  assignment to `FPAT` or `FS` wins (`FS` switches back to `FS` splitting);
+  on the command line `-F` is applied before `-v` assignments. Fields are
+  split once per record using the separator in effect at split time, so
+  changing `FS` or `FPAT` afterwards does not resplit already split fields,
+  while assigning `$0` resplits and assigning `$n` rebuilds `$0` with `OFS`.
+  An empty record or a record with no non-empty match gives `NF = 0`.
+- `split(s, arr, sep)` with a regex literal third argument (such as
+  `split(s, a, / /)`) uses pure regular-expression matching, so `/ /` splits
+  on each individual space rather than collapsing runs of blanks like the
+  string separator `" "` (or an omitted third argument, which uses `FS`).
 - CLI (`moonawk`) and library API (`@moonawk.interpret`) on the same core.
 
 ## Layout
@@ -210,44 +229,66 @@ list of known deviations.
 - Locale profiles are built in and deterministic rather than read from the
   host's locale archive. Names follow
   `language[_territory][.codeset][@modifier]`: codesets UTF-8/`utf8`,
-  Latin-1 (`ISO-8859-1`/`latin1`) and ASCII are recognised, no codeset means
-  Latin-1 for language locales, and modifiers are ignored; unknown names,
-  codesets or invalid syntax fall back to the C profile for that category.
+  Latin-1 (`ISO-8859-1`/`latin1`), KOI8-R (`KOI8-R`/`koi8-r`) and ASCII are
+  recognised, no codeset means Latin-1 for language locales, and modifiers
+  are ignored; unknown names, codesets or invalid syntax fall back to the C
+  profile for that category.
   Collation is a built-in approximation of the UCA with Latin accent and
   ligature tables plus sv/fi, da/nb/nn/no and es tailoring, not the full
-  locale data of glibc; `LC_MESSAGES` has an English catalog only.
-  Single-byte locales other than Latin-1 (for example KOI8-R) are not
+  locale data of glibc; `LC_MESSAGES` has an English catalog only. Other
+  single-byte codesets (for example KOI8-U) fall back to C rather than being
   modelled. Raw non-UTF-8 command-line bytes are read verbatim on POSIX
   native builds; other targets pass arguments through the host's Unicode
   argv.
+- `FPAT` support covers field splitting by regular-expression matches, not
+  gawk's full extension surface: `PROCINFO` is not implemented, and
+  assigning `FPAT = ""` falls back to `FS` rather than matching empty
+  strings at every position as gawk does.
 - Exact error-message wording is not matched to onetrueawk
-  (`T.errmsg`/`T.lilly` are skipped).
-- On Windows hosts (observed with `moonrun` for the wasm-gc build), the
-  wasm/wasm-gc/js builds cannot read standard input (no file operands, `-f -`,
-  `getline < "/dev/stdin"`) because `moonbitlang/x/fs` has no `/dev/stdin`.
-  Writes to `/dev/stdout` and `/dev/stderr` also fail there and fall back to
-  the runtime's `println`/`eprintln`: output that does not end in a newline
-  gains one, on wasm-gc stderr output lands on stdout, and output is
-  re-encoded as UTF-8 rather than the locale's `LC_CTYPE` bytes. Native
-  builds use the C runtime and are unaffected, and `print > file` /
-  `print >> file` stay exact through `x/fs`.
-- On native builds, standard output is streamed through a bounded buffer
-  (flushed in 64K-character chunks and by `fflush()`, pipe/system commands
-  and exit), and `print > file` / `print >> file` write through buffered
-  native file handles (the first-open mode is kept until `close()`; pending
-  output is flushed in 64K-character chunks, on `fflush()`/`close()`,
-  before `system()`, commands and `getline` read files, and at exit).
-  Library runs (`interpret()`) still collect standard output in memory for
-  the returned string. On js targets standard output is collected for the
-  whole run, while redirected files use buffered file handles (via Node.js
-  `fs`, requiring Node.js 20.16+/22.3+) flushed on the same points as native
-  handles. On wasm/wasm-gc targets standard output is collected for the
-  whole run, and redirected files are batched in memory and written whole
-  at `fflush()`/`close()`, before opening a `getline`-read or main-input
-  file, and at exit. Each wasm/wasm-gc sync rewrites the accumulated
-  content, so a loop that flushes after every line is still quadratic, but
-  ordinary writes cost one file write when the file closes or the program
-  exits.
+  (`T.errmsg`/`T.lilly` are skipped), and statement context errors are
+  reported without a source line number (`syntax error: <detail>`).
+- Under Node.js, the `js` build reads and writes file descriptors 0, 1 and 2
+  directly through `node:fs` (`readSync`/`writeSync` with a null position),
+  so main-input standard input, `getline < "/dev/stdin"` and `-f -` work on
+  Windows hosts as well as POSIX hosts (each input stream is read from fd 0
+  to EOF once, not streamed record by record from a live pipe). Writes to
+  `/dev/stderr` go straight to fd 2 as `LC_CTYPE`-encoded bytes without
+  reopening the file or adding a newline, and `/dev/stdout` shares the
+  normal standard-output buffer. Command pipes (`print | cmd`,
+  `cmd | getline`) and `system()` still have no process API on `js` (or on
+  `wasm`/`wasm-gc`).
+- On `wasm` and `wasm-gc` under `moonrun` on Windows hosts (observed with
+  `moonrun`), reading standard input fails because `x/fs` cannot open
+  `/dev/stdin` there
+  (main input with no file operands, `-f -`, and `getline < "/dev/stdin"`).
+  Output through `x/fs` to `/dev/stdout` and `/dev/stderr` also fails on those
+  device files and falls back to the runtime's `println`/`eprintln`: output
+  chunks that do not end in a newline gain one, output is re-encoded as UTF-8
+  by the runtime rather than the locale's `LC_CTYPE` bytes, stderr fallback
+  lands on stdout for `wasm-gc` and on stderr for `wasm` (`printf "abc"` to
+  `/dev/stdout` prints `abc\n` on both). Native builds use the C runtime and
+  are unaffected, and regular files stay exact through `x/fs`.
+- On native and Node `js` CLI builds, standard output is streamed through a
+  bounded buffer: it is flushed in 64K-character chunks, by `fflush()`,
+  `close("/dev/stdout")`, before pipe/system commands, and at exit; native
+  writes use the C runtime and Node `js` writes `LC_CTYPE`-encoded bytes to
+  fd 1 via `node:fs.writeSync`. Library runs (`interpret()` and
+  `interpret_with_locale()`) still collect standard output in memory for the
+  returned string. On `wasm` and `wasm-gc` CLI builds standard output is not
+  auto-flushed by chunk size: it accumulates until an explicit `fflush()` /
+  `fflush("/dev/stdout")` / `close("/dev/stdout")` and is written out in full
+  by `main` at exit (through `/dev/stdout` or the fallback above).
+- Redirected regular files (`print > file` / `print >> file`) use buffered
+  file handles on `native`, Node `js` and `wasm` (`x/fs` file handles; on
+  Node.js they require Node.js 20.16+/22.3+): the first-open mode is kept
+  until `close()`, and only pending bytes are written incrementally in
+  64K-character chunks, on `fflush()`/`close()`, before `system()`, commands
+  and `getline` read files, and at exit. Only `wasm-gc` batches redirected
+  files without handles: it syncs at `fflush()`/`close()`, before `system()`
+  or `getline` reads files, and at exit by rewriting the whole file content
+  on disk each time (for `>>` it reads the existing file and writes
+  `existing + tail`), so a loop that flushes after every line is still
+  quadratic on `wasm-gc`.
 
 ## License
 
@@ -271,6 +312,8 @@ changes above (bounded stdout buffering, buffered redirected files and
 streaming `cmd | getline`); `0.1.6` predates the wasm/wasm-gc/js redirect
 batching above; `0.1.7` predates the regex engine reuse and the blackbox
 public API tests added since; `0.1.8` predates the `interpret` and
-`interpret_with_locale` API doc-tests; and `0.1.9` predates js file-handle
+`interpret_with_locale` API doc-tests; `0.1.9` predates js file-handle
 redirects and the regex repeat merging and invalid-code-point escape
-fallback; use `0.1.10` or later.
+fallback; and `0.1.10` predates `KOI8-R`, `FPAT`, `split` regex-literal
+separators, statement context diagnostics, wasm file-handle redirects and
+Node `js` fd 0/1/2 I/O above; use `0.1.11` or later.

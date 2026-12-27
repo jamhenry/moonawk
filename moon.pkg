@@ -9,8 +9,9 @@ options(
   "native-stub": [ "stdin_native.c" ],
   targets: {
     "stdin_native.mbt": [ "native" ],
-    "stdin_wasm.mbt": [ "wasm", "wasm-gc", "js" ],
-    "redirect_native.mbt": [ "native", "js" ],
-    "redirect_fallback.mbt": [ "wasm", "wasm-gc" ],
+    "stdin_wasm.mbt": [ "wasm", "wasm-gc" ],
+    "stdin_js.mbt": [ "js" ],
+    "redirect_native.mbt": [ "native", "js", "wasm" ],
+    "redirect_fallback.mbt": [ "wasm-gc" ],
   },
 )

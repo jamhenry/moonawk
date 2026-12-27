@@ -196,7 +196,109 @@ pub fn Parser::parse_program(self : Parser) -> Program raise ParseError {
       }
     }
   }
-  { begin: begin_blocks, end_blocks, rules, funcs, }
+  let prog : Program = { begin: begin_blocks, end_blocks, rules, funcs, }
+  check_program_context(prog)
+  prog
+}
+
+///|
+fn check_stmt_context(
+  stmts : Array[Stmt],
+  in_func : Bool,
+  special : Int32,
+  loop_depth : Int32,
+) -> Unit raise ParseError {
+  for s in stmts {
+    check_one_stmt_context(s, in_func, special, loop_depth)
+  }
+}
+
+///|
+/// `special` is 0 for main rules, 1 for BEGIN, 2 for END. Function context
+/// takes precedence over BEGIN/END because a function called from BEGIN is
+/// still inside a function.
+fn check_one_stmt_context(
+  s : Stmt,
+  in_func : Bool,
+  special : Int32,
+  loop_depth : Int32,
+) -> Unit raise ParseError {
+  match s {
+    SBlock(stmts) => check_stmt_context(stmts, in_func, special, loop_depth)
+    SIf(_, then_s, else_s) => {
+      check_one_stmt_context(then_s, in_func, special, loop_depth)
+      match else_s {
+        Some(alt) => check_one_stmt_context(alt, in_func, special, loop_depth)
+        None => ()
+      }
+    }
+    SWhile(_, body)
+    | SDoWhile(body, _)
+    | SFor(_, _, _, body)
+    | SForIn(_, _, body) =>
+      check_one_stmt_context(body, in_func, special, loop_depth + 1)
+    SNext =>
+      if in_func {
+        raise ParseError("next is illegal inside a function")
+      } else if special == 1 {
+        raise ParseError("illegal break, continue, next or nextfile from BEGIN")
+      } else if special == 2 {
+        raise ParseError("illegal break, continue, next or nextfile from END")
+      }
+    SNextFile =>
+      if in_func {
+        raise ParseError("nextfile is illegal inside a function")
+      } else if special == 1 {
+        raise ParseError("illegal break, continue, next or nextfile from BEGIN")
+      } else if special == 2 {
+        raise ParseError("illegal break, continue, next or nextfile from END")
+      }
+    SBreak =>
+      if loop_depth == 0 {
+        if special == 1 {
+          raise ParseError(
+            "illegal break, continue, next or nextfile from BEGIN",
+          )
+        } else if special == 2 {
+          raise ParseError("illegal break, continue, next or nextfile from END")
+        } else {
+          raise ParseError("break illegal outside of loop")
+        }
+      }
+    SContinue =>
+      if loop_depth == 0 {
+        if special == 1 {
+          raise ParseError(
+            "illegal break, continue, next or nextfile from BEGIN",
+          )
+        } else if special == 2 {
+          raise ParseError("illegal break, continue, next or nextfile from END")
+        } else {
+          raise ParseError("continue illegal outside of loop")
+        }
+      }
+    SReturn(_) => if !in_func { raise ParseError("return not in function") }
+    _ => ()
+  }
+}
+
+///|
+fn check_program_context(prog : Program) -> Unit raise ParseError {
+  for block in prog.begin {
+    check_stmt_context(block, false, 1, 0)
+  }
+  for block in prog.end_blocks {
+    check_stmt_context(block, false, 2, 0)
+  }
+  for rule in prog.rules {
+    match rule.action {
+      Some(body) => check_stmt_context(body, false, 0, 0)
+      None => ()
+    }
+  }
+  for _, def in prog.funcs {
+    check_stmt_context(def.body, true, 0, 0)
+  }
 }
 
 ///|

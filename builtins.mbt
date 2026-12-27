@@ -31,6 +31,7 @@ fn Interp::split_fields(
   text : String,
   sep : String,
   paragraph : Bool,
+  regex_sep : Bool,
 ) -> Array[String] raise AwkError {
   let out : Array[String] = []
   let chars = text.to_array()
@@ -38,7 +39,7 @@ fn Interp::split_fields(
   if n == 0 {
     return out
   }
-  if sep == " " {
+  if sep == " " && !regex_sep {
     let mut i = 0
     while i < n {
       while i < n && value_is_space(chars[i]) {
@@ -158,8 +159,20 @@ fn Interp::call_builtin(
       } else {
         VNum(@math.atan2(self.arg_num(args, 0), self.arg_num(args, 1)))
       }
-    "exp" => VNum(@math.exp(self.arg_num(args, 0)))
-    "log" => VNum(@math.ln(self.arg_num(args, 0)))
+    "exp" => {
+      let r = @math.exp(self.arg_num(args, 0))
+      if r.is_inf() || r.is_nan() {
+        raise AwkError("exp result out of range")
+      }
+      VNum(r)
+    }
+    "log" => {
+      let x = self.arg_num(args, 0)
+      if x <= 0.0 || x.is_nan() {
+        raise AwkError("log argument out of domain")
+      }
+      VNum(@math.ln(x))
+    }
     "sqrt" => VNum(self.arg_num(args, 0).sqrt())
     "int" => VNum(self.arg_num(args, 0).trunc())
     "rand" => VNum(self.next_rand())
@@ -297,15 +310,15 @@ fn Interp::builtin_split(
     EVar(name) => name
     _ => raise AwkError("split: second argument must be an array")
   }
-  let sep = if args.length() >= 3 {
+  let (sep, regex_sep) = if args.length() >= 3 {
     match args[2] {
-      ERegex(src) => src
-      _ => self.arg_str(args, 2)
+      ERegex(src) => (src, true)
+      _ => (self.arg_str(args, 2), false)
     }
   } else {
-    self.get_global_str("FS", " ")
+    (self.get_global_str("FS", " "), false)
   }
-  let pieces = self.split_fields(text, sep, false)
+  let pieces = self.split_fields(text, sep, false, regex_sep)
   let m = self.array_ref(dest)
   clear_array(m)
   let mut i = 0

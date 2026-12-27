@@ -142,6 +142,40 @@ LC_ALL=C.UTF-8 "$awk" -F 'é' '{ print NF, $2 }' loc_sep_utf8 >loc_out
 printf '2 b\n' >loc_exp
 check "LC_CTYPE UTF-8 -F separator" loc_exp loc_out
 
+# KOI8-R profile: raw Cyrillic bytes, case/classes, escapes, -v, -F and file literals.
+printf '\313\317\324 \304\317\315\n' > loc_koi8
+LC_ALL=ru_RU.KOI8-R "$awk" '{ print NF, length($1), $2, toupper($1), ($1 ~ /^[[:alpha:]]+$/) }' loc_koi8 >loc_out
+printf '2 3 \304\317\315 \353\357\364 1\n' >loc_exp
+check "LC_CTYPE KOI8-R input" loc_exp loc_out
+
+LC_ALL=ru_RU.KOI8-R "$awk" 'BEGIN { print length("\301"), (toupper("\301") == "\341"), ("\232" ~ /[[:space:]]/), ("\200" ~ /[[:cntrl:]]/), ("\301" ~ /[[:alpha:]]/) }' >loc_out
+printf '1 1 1 0 1\n' >loc_exp
+check "LC_CTYPE KOI8-R escapes and classes" loc_exp loc_out
+
+LC_ALL=ru_RU.KOI8-R "$awk" -v 'x=\313\317\324' 'BEGIN { print length(x), toupper(x) }' >loc_out
+printf '3 \353\357\364\n' >loc_exp
+check "LC_CTYPE KOI8-R -v escape decoding" loc_exp loc_out
+
+printf '\304\301\315\n' > loc_sep_koi8
+LC_ALL=ru_RU.KOI8-R "$awk" -F '\301' '{ print NF, $1, $2 }' loc_sep_koi8 >loc_out
+printf '2 \304 \315\n' >loc_exp
+check "LC_CTYPE KOI8-R -F separator" loc_exp loc_out
+
+printf 'BEGIN { s = "' > loc_prog_koi8
+printf '\313\317\324' >> loc_prog_koi8
+printf '" ; print length(s), toupper(s) }\n' >> loc_prog_koi8
+LC_ALL=ru_RU.KOI8-R "$awk" -f loc_prog_koi8 >loc_out
+printf '3 \353\357\364\n' >loc_exp
+check "LC_CTYPE KOI8-R program file literal" loc_exp loc_out
+
+LC_ALL= LC_CTYPE=ru_RU.KOI8-R LC_NUMERIC=C.UTF-8 LC_COLLATE=C.UTF-8 "$awk" '{ print length($1), 3.14 }' loc_koi8 >loc_out
+printf '3 3.14\n' >loc_exp
+check "LC_CTYPE KOI8-R category independence" loc_exp loc_out
+
+LC_ALL=ru_RU.UNKNOWN "$awk" 'BEGIN { print (toupper("\341") == "\341"), ("\341" ~ /[[:alpha:]]/) }' >loc_out
+printf '1 0\n' >loc_exp
+check "LC_CTYPE unknown codeset falls back to C" loc_exp loc_out
+
 # --- LC_COLLATE -----------------------------------------------------------
 
 LC_ALL=en_US.UTF-8 "$awk" 'BEGIN { print ("a" < "B"), ("é" < "f"), ("a" < "A"), ("resume" < "résumé"), ("résumé" < "resumf") }' >loc_out

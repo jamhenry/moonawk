@@ -87,7 +87,12 @@ By default the harness leaves out four `T.*` suites:
 - `T.csv` — gawk's non-POSIX CSV mode;
 - `T.errmsg` — asserts exact error-message wording;
 - `T.lilly` — diffs syntax-diagnostic wording against the awk on `PATH`;
-- `T.gawk` — gawk-adapted expectations.
+- `T.gawk` — gawk-adapted expectations. Still skipped by the harness; run
+  standalone with LF line endings and the harness `echo` helper
+  (`cc echo.c -o echo`), 25 of its 27 active `cmp -s` subtests pass
+  (`convfmt` is commented out upstream; passing subtests include `arrayref`,
+  `splitwht` and `fsrs`). The two remaining failures are `backsub` and `backgsub2`, which
+  assert gawk-specific backslash escaping in `sub`/`gsub` replacements.
 
 `T.latin1` packs a Latin-1 program into shell arguments and runs in a
 single-byte locale, so the harness runs it with `LC_ALL=C` instead of the

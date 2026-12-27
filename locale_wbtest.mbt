@@ -56,6 +56,14 @@ test "locale env precedence and profiles" {
   inspect(locale_radix(locale_for_lang("fr_FR.UTF-8")), content=",")
   inspect(locale_radix(locale_for_lang("de_CH.UTF-8")), content=".")
   inspect(locale_radix(locale_for_lang("fr_CH.UTF-8")), content=".")
+  inspect(locale_radix(locale_for_lang("ru_RU.KOI8-R")), content=",")
+  inspect(locale_radix(locale_for_lang("ru_RU.koi8-r")), content=",")
+  let koi_cat = Locale::resolve(
+    locale_env([("LC_CTYPE", "ru_RU.KOI8-R"), ("LC_NUMERIC", "C.UTF-8")]),
+  )
+  inspect(koi_cat.ctype is Koi8R, content="true")
+  inspect(locale_radix(koi_cat), content=".")
+  inspect(locale_for_lang("ru_RU.UNKNOWN").ctype is Ascii, content="true")
   // LC_ALL wins over category variables and LANG.
   inspect(
     locale_radix(
@@ -121,7 +129,7 @@ test "locale env precedence and profiles" {
   )
   inspect(locale_radix(locale_for_lang("sr_RS.UTF-8@latin")), content=",")
   // Unknown names and code sets fall back to the C profile.
-  let unknown = locale_for_lang("xx_YY.KOI8-R")
+  let unknown = locale_for_lang("xx_YY.KOI8-U")
   inspect(locale_radix(unknown), content=".")
   inspect(
     unknown.decode(locale_bytes([0xC3, 0xA9])).to_array().length(),
@@ -164,13 +172,25 @@ test "locale profiles: C, C.UTF-8, single-byte and UTF-8 codecs" {
     content="2",
   )
   inspect(latin.encode("é") == locale_bytes([0xE9]), content="true")
+  let koi8 = locale_for_lang("ru_RU.KOI8-R")
+  inspect(
+    koi8.decode(locale_bytes([0xCB, 0xCF, 0xD4])) == "кот",
+    content="true",
+  )
+  inspect(
+    koi8.encode("кот") == locale_bytes([0xCB, 0xCF, 0xD4]),
+    content="true",
+  )
+  inspect(koi8.complete_bytes(locale_bytes([0xCB, 0xCF])) == 2, content="true")
   // Characters outside a single-byte profile encode as '?'.
   inspect(latin.encode("日") == locale_bytes([0x3F]), content="true")
-  // Every byte survives decode/encode in all three character types.
+  inspect(koi8.encode("日") == locale_bytes([0x3F]), content="true")
+  // Every byte survives decode/encode in the single-byte profiles.
   let mut b = 0
   while b < 256 {
     let raw = locale_bytes([b])
     if latin.encode(latin.decode(raw)) != raw ||
+      koi8.encode(koi8.decode(raw)) != raw ||
       c.encode(c.decode(raw)) != raw ||
       c_utf8.encode(c_utf8.decode(raw)) != raw {
       inspect(b, content="-1")
@@ -214,6 +234,21 @@ test "locale LC_CTYPE: case mapping and character classes" {
     ),
     content="1 0\n",
   )
+  let koi8 = locale_for_lang("ru_RU.KOI8-R")
+  inspect(
+    locale_run(
+      "BEGIN { s = \"\\313\\317\\324\\243\"; print length(s), toupper(s), tolower(\"\\353\\357\\364\\263\") }",
+      "", koi8,
+    ),
+    content="4 КОТЁ котё\n",
+  )
+  inspect(
+    locale_run(
+      "BEGIN { print (\"\\301\" ~ /[[:alpha:]]/), (\"\\301\" ~ /[[:lower:]]/), (\"\\341\" ~ /[[:upper:]]/), (\"\\232\" ~ /[[:space:]]/), (\"\\232\" ~ /[[:cntrl:]]/), (\"\\200\" ~ /[[:cntrl:]]/), (\"\\001\" ~ /[[:cntrl:]]/) }",
+      "", koi8,
+    ),
+    content="1 1 1 1 0 0 1\n",
+  )
 }
 
 ///|
@@ -256,6 +291,14 @@ test "locale LC_CTYPE: input decoding drives field splitting and regex" {
   inspect(locale_run(split_prog, utf8_input, utf8), content="4 1\n")
   inspect(locale_run(split_prog, latin_utf8_input, latin), content="5 1\n")
   inspect(locale_run(split_prog, c_utf8_input, c), content="5 0\n")
+  let koi8 = locale_for_lang("ru_RU.KOI8-R")
+  let koi_input = koi8.decode(
+    locale_bytes([0xCB, 0xCF, 0xD4, 0x20, 0xC4, 0xCF, 0xCD, 0x0A]),
+  )
+  inspect(
+    locale_run("{ print NF, length($1), $2, toupper($1) }", koi_input, koi8),
+    content="2 3 дом КОТ\n",
+  )
 }
 
 ///|

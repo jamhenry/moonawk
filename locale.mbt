@@ -9,6 +9,7 @@
 priv enum CtypeKind {
   Ascii
   Latin1
+  Koi8R
   Unicode
 }
 
@@ -241,6 +242,8 @@ fn locale_profile(name : String) -> (CtypeKind, CollateKind, Char) {
     Latin1
   } else if code == "ascii" || code == "usascii" || code == "ansix341968" {
     Ascii
+  } else if code == "koi8r" {
+    Koi8R
   } else {
     return (Ascii, C, '.')
   }
@@ -313,6 +316,7 @@ fn decimal_radix(lang : String, territory : String) -> Char {
 pub fn Locale::decode(self : Locale, bytes : Bytes) -> String {
   match self.ctype {
     Unicode => bytes_to_string(bytes)
+    Koi8R => decode_koi8r(bytes)
     Ascii | Latin1 => decode_single_byte(bytes)
   }
 }
@@ -323,6 +327,7 @@ pub fn Locale::decode(self : Locale, bytes : Bytes) -> String {
 pub fn Locale::encode(self : Locale, s : String) -> Bytes {
   match self.ctype {
     Unicode => string_to_bytes(s)
+    Koi8R => encode_koi8r(s)
     Ascii | Latin1 => encode_single_byte(s)
   }
 }
@@ -333,7 +338,7 @@ pub fn Locale::encode(self : Locale, s : String) -> Bytes {
 fn Locale::complete_bytes(self : Locale, bytes : Bytes) -> Int32 {
   match self.ctype {
     Unicode => utf8_complete_len(bytes)
-    Ascii | Latin1 => bytes.length()
+    Ascii | Latin1 | Koi8R => bytes.length()
   }
 }
 
@@ -368,6 +373,76 @@ fn encode_single_byte(s : String) -> Bytes {
 }
 
 ///|
+/// Code points for KOI8-R bytes 0x80..0xFF (index 0 is byte 0x80).
+let koi8r_high_cps : ReadOnlyArray[Int32] = [
+  0x2500, 0x2502, 0x250C, 0x2510, 0x2514, 0x2518, 0x251C, 0x2524, 0x252C, 0x2534,
+  0x253C, 0x2580, 0x2584, 0x2588, 0x258C, 0x2590, 0x2591, 0x2592, 0x2593, 0x2320,
+  0x25A0, 0x2219, 0x221A, 0x2248, 0x2264, 0x2265, 0xA0, 0x2321, 0xB0, 0xB2, 0xB7,
+  0xF7, 0x2550, 0x2551, 0x2552, 0x451, 0x2553, 0x2554, 0x2555, 0x2556, 0x2557, 0x2558,
+  0x2559, 0x255A, 0x255B, 0x255C, 0x255D, 0x255E, 0x255F, 0x2560, 0x2561, 0x401,
+  0x2562, 0x2563, 0x2564, 0x2565, 0x2566, 0x2567, 0x2568, 0x2569, 0x256A, 0x256B,
+  0x256C, 0xA9, 0x44E, 0x430, 0x431, 0x446, 0x434, 0x435, 0x444, 0x433, 0x445, 0x438,
+  0x439, 0x43A, 0x43B, 0x43C, 0x43D, 0x43E, 0x43F, 0x44F, 0x440, 0x441, 0x442, 0x443,
+  0x436, 0x432, 0x44C, 0x44B, 0x437, 0x448, 0x44D, 0x449, 0x447, 0x44A, 0x42E, 0x410,
+  0x411, 0x426, 0x414, 0x415, 0x424, 0x413, 0x425, 0x418, 0x419, 0x41A, 0x41B, 0x41C,
+  0x41D, 0x41E, 0x41F, 0x42F, 0x420, 0x421, 0x422, 0x423, 0x416, 0x412, 0x42C, 0x42B,
+  0x417, 0x428, 0x42D, 0x429, 0x427, 0x42A,
+]
+
+///|
+fn koi8r_high_index_of(cp : Int32) -> Int32 {
+  let mut i = 0
+  while i < koi8r_high_cps.length() {
+    if koi8r_high_cps[i] == cp {
+      return i
+    }
+    i = i + 1
+  }
+  -1
+}
+
+///|
+fn koi8r_byte_for_cp(cp : Int32) -> Byte {
+  if cp >= 0 && cp < 0x80 {
+    cp.to_byte()
+  } else if cp >= 0xDC80 && cp <= 0xDCFF {
+    (cp - 0xDC00).to_byte()
+  } else {
+    let idx = koi8r_high_index_of(cp)
+    if idx >= 0 {
+      (0x80 + idx).to_byte()
+    } else {
+      (0x3F).to_byte()
+    }
+  }
+}
+
+///|
+fn decode_koi8r(bytes : Bytes) -> String {
+  let sb = StringBuilder()
+  let mut i = 0
+  while i < bytes.length() {
+    let b = bytes[i].to_int()
+    let cp = if b < 0x80 { b } else { koi8r_high_cps[b - 0x80] }
+    sb.write_char(cp.unsafe_to_char())
+    i = i + 1
+  }
+  sb.to_string()
+}
+
+///|
+fn encode_koi8r(s : String) -> Bytes {
+  let cs = s.to_array()
+  let bs : Array[Byte] = []
+  let mut i = 0
+  while i < cs.length() {
+    bs.push(koi8r_byte_for_cp(cs[i].to_int()))
+    i = i + 1
+  }
+  Bytes::from_array(bs)
+}
+
+///|
 /// Appends the external byte encoding of one logical character. Used when
 /// rebuilding raw byte buffers (string literals, command-line assignments)
 /// before decoding them with the locale.
@@ -378,6 +453,7 @@ fn locale_push_char_bytes(
 ) -> Unit {
   match locale.ctype {
     Unicode => push_utf8_bytes(bs, cp)
+    Koi8R => bs.push(koi8r_byte_for_cp(cp))
     Ascii | Latin1 =>
       if cp >= 0 && cp <= 0xFF {
         bs.push(cp.to_byte())
@@ -442,6 +518,33 @@ fn ctype_convert_case(ctype : CtypeKind, s : String, upper : Bool) -> String {
       }
       sb.to_string()
     }
+    Koi8R => {
+      let cs = s.to_array()
+      let sb = StringBuilder()
+      let mut i = 0
+      while i < cs.length() {
+        let c = cs[i]
+        let cp = c.to_int()
+        let mapped = if upper {
+          if (cp >= 97 && cp <= 122) || (cp >= 0x430 && cp <= 0x44F) {
+            cp - 32
+          } else if cp == 0x451 {
+            cp - 80
+          } else {
+            cp
+          }
+        } else if (cp >= 65 && cp <= 90) || (cp >= 0x410 && cp <= 0x42F) {
+          cp + 32
+        } else if cp == 0x401 {
+          cp + 80
+        } else {
+          cp
+        }
+        sb.write_char(mapped.unsafe_to_char())
+        i = i + 1
+      }
+      sb.to_string()
+    }
   }
 }
 
@@ -451,7 +554,37 @@ fn ctype_class_matches(ctype : CtypeKind, name : String, c : Char) -> Bool {
   match ctype {
     Ascii => ascii_class_matches(name, cp)
     Latin1 => latin1_class_matches(name, cp)
+    Koi8R => koi8r_class_matches(name, cp)
     Unicode => unicode_class_matches(name, cp)
+  }
+}
+
+///|
+fn koi8r_class_matches(name : String, cp : Int32) -> Bool {
+  let upper = is_ascii_upper_cp(cp) ||
+    cp == 0x401 ||
+    (cp >= 0x410 && cp <= 0x42F)
+  let lower = is_ascii_lower_cp(cp) ||
+    cp == 0x451 ||
+    (cp >= 0x430 && cp <= 0x44F)
+  let alpha = upper || lower
+  let digit = is_ascii_digit_cp(cp)
+  let graph = (cp >= 33 && cp <= 126) ||
+    (koi8r_high_index_of(cp) >= 0 && cp != 0xA0)
+  match name {
+    "alpha" => alpha
+    "digit" => digit
+    "alnum" => alpha || digit
+    "upper" => upper
+    "lower" => lower
+    "space" => cp == 32 || (cp >= 9 && cp <= 13) || cp == 0xA0
+    "blank" => cp == 32 || cp == 9 || cp == 0xA0
+    "cntrl" => cp < 32 || cp == 127
+    "print" => (cp >= 32 && cp <= 126) || koi8r_high_index_of(cp) >= 0
+    "graph" => graph
+    "punct" => graph && !alpha && !digit
+    "xdigit" => is_ascii_hex_cp(cp)
+    _ => false
   }
 }
 

@@ -124,6 +124,9 @@ fn split_var_assignment(
       if !is_ident(name) {
         usage_error("invalid -v option argument: \{display}")
       }
+      if has_newline_after_eq(raw) {
+        usage_error("newline in string")
+      }
       let value = unescape(slice_bytes(raw, i + 1, n), loc)
       return (name, value)
     }
@@ -131,6 +134,28 @@ fn split_var_assignment(
   }
   usage_error("invalid -v option argument: \{display}")
   ("", "")
+}
+
+///|
+/// Literal newline byte in the value part of a raw `name=value` argument
+/// (two-character `\n` escape sequences remain allowed).
+fn has_newline_after_eq(raw : Bytes) -> Bool {
+  let n = raw.length()
+  let mut i = 0
+  while i < n {
+    if raw[i] == 61 {
+      let mut j = i + 1
+      while j < n {
+        if raw[j] == 10 {
+          return true
+        }
+        j = j + 1
+      }
+      return false
+    }
+    i = i + 1
+  }
+  false
 }
 
 ///|
@@ -413,6 +438,9 @@ fn main {
       i = i + 1
     } else {
       if looks_like_assignment(raw_argv[i]) {
+        if has_newline_after_eq(raw_argv[i]) {
+          usage_error("newline in string")
+        }
         operands.push(loc.decode(raw_argv[i]))
       } else {
         operands.push(a)

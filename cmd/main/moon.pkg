@@ -7,7 +7,8 @@ import {
 options(
   targets: {
     "stdin_native.mbt": [ "native" ],
-    "stdin_wasm.mbt": [ "wasm", "wasm-gc", "js" ],
+    "stdin_wasm.mbt": [ "wasm", "wasm-gc" ],
+    "stdin_js.mbt": [ "js" ],
     "args_js.mbt": [ "js" ],
     "args_default.mbt": [ "native", "wasm", "wasm-gc" ],
   },

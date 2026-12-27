@@ -81,6 +81,7 @@ struct Interp {
   mut fields_valid : Bool
   mut record_valid : Bool
   mut record_ofs : String
+  mut fpat_active : Bool
   mut seen_file_operand : Bool
   out_buf : StringBuilder
   mut out_pending : Int32
@@ -155,6 +156,7 @@ pub fn Interp::new(
     fields_valid: false,
     record_valid: true,
     record_ofs: " ",
+    fpat_active: false,
     seen_file_operand: false,
     out_buf: StringBuilder(),
     out_pending: 0,
@@ -388,6 +390,11 @@ fn Interp::set_var(
   if self.arrays.contains(name) {
     raise AwkError("can't assign to \{name}; it's an array name.")
   }
+  if name == "FS" {
+    self.fpat_active = false
+  } else if name == "FPAT" {
+    self.fpat_active = true
+  }
   self.globals.set(name, v)
 }
 
@@ -442,11 +449,55 @@ fn Interp::field_count(self : Interp) -> Int32 raise AwkError {
 ///|
 fn Interp::ensure_fields(self : Interp) -> Unit raise AwkError {
   if !self.fields_valid {
-    let fs = self.get_global_str("FS", " ")
-    let paragraph = self.get_global_str("RS", "\n") == ""
-    self.fields = self.split_fields(self.record, fs, paragraph)
+    self.fields = self.split_record_fields(self.record)
     self.fields_valid = true
   }
+}
+
+///|
+fn Interp::split_record_fields(
+  self : Interp,
+  text : String,
+) -> Array[String] raise AwkError {
+  if self.fpat_active {
+    let fpat = self.get_global_str("FPAT", "")
+    if fpat != "" {
+      return self.split_fpat(text, fpat)
+    }
+  }
+  let fs = self.get_global_str("FS", " ")
+  let paragraph = self.get_global_str("RS", "\n") == ""
+  self.split_fields(text, fs, paragraph, false)
+}
+
+///|
+fn Interp::split_fpat(
+  self : Interp,
+  text : String,
+  pat : String,
+) -> Array[String] raise AwkError {
+  let out : Array[String] = []
+  let chars = text.to_array()
+  let n = chars.length()
+  if n == 0 {
+    return out
+  }
+  let re = self.compile_regex(pat)
+  let engine = re.engine_on(chars)
+  let mut pos = 0
+  while pos < n {
+    match re.find_in(engine, pos) {
+      None => break
+      Some((s, e)) =>
+        if e > s {
+          out.push(String::from_array(chars[s:e]))
+          pos = e
+        } else {
+          pos = s + 1
+        }
+    }
+  }
+  out
 }
 
 ///|
@@ -471,9 +522,7 @@ fn Interp::ensure_record(self : Interp) -> Unit {
 fn Interp::set_record(self : Interp, rec : String) -> Unit raise AwkError {
   self.record = rec
   self.record_ofs = self.get_global_str("OFS", " ")
-  let fs = self.get_global_str("FS", " ")
-  let paragraph = self.get_global_str("RS", "\n") == ""
-  self.fields = self.split_fields(rec, fs, paragraph)
+  self.fields = self.split_record_fields(rec)
   self.fields_valid = true
   self.record_valid = true
 }
@@ -1045,26 +1094,44 @@ fn Interp::call_function(
               "can't use function \{name} as argument in \{def.name}",
             )
           } else {
-            match self.known_array_name(name) {
-              Some(actual) => frame.array_refs.set(p, actual)
-              None =>
-                if self.has_scalar(name) {
-                  frame.scalars.set(p, self.get_var(name))
+            let caller_lazy = match self.top_frame() {
+              Some(f) =>
+                if f.scalars.contains(name) || f.array_refs.contains(name) {
+                  None
                 } else {
-                  match self.top_frame() {
-                    Some(f) =>
-                      if f.params.contains(name) {
-                        let hidden = "\u{1F}loc\{self.local_seq}\u{1F}\{name}"
-                        self.local_seq = self.local_seq + 1
-                        let m : Map[String, Value] = Map([])
-                        self.arrays.set(hidden, m)
-                        f.array_refs.set(name, hidden)
-                        frame.array_refs.set(p, hidden)
-                      } else {
-                        frame.lazy_refs.set(p, name)
+                  f.lazy_refs.get(name)
+                }
+              None => None
+            }
+            match caller_lazy {
+              Some(target) =>
+                if self.arrays.contains(target) {
+                  frame.array_refs.set(p, target)
+                } else {
+                  frame.lazy_refs.set(p, target)
+                }
+              None =>
+                match self.known_array_name(name) {
+                  Some(actual) => frame.array_refs.set(p, actual)
+                  None =>
+                    if self.has_scalar(name) {
+                      frame.scalars.set(p, self.get_var(name))
+                    } else {
+                      match self.top_frame() {
+                        Some(f) =>
+                          if f.params.contains(name) {
+                            let hidden = "\u{1F}loc\{self.local_seq}\u{1F}\{name}"
+                            self.local_seq = self.local_seq + 1
+                            let m : Map[String, Value] = Map([])
+                            self.arrays.set(hidden, m)
+                            f.array_refs.set(name, hidden)
+                            frame.array_refs.set(p, hidden)
+                          } else {
+                            frame.lazy_refs.set(p, name)
+                          }
+                        None => frame.lazy_refs.set(p, name)
                       }
-                    None => frame.lazy_refs.set(p, name)
-                  }
+                    }
                 }
             }
           }
@@ -1465,7 +1532,11 @@ fn Interp::next_pipe_paragraph(
     return Some(rec)
   }
   let n = stream.chars.length()
-  let rec = String::from_array(stream.chars[start:n - 1])
+  let mut stop = n
+  while stop > start && stream.chars[stop - 1] == '\n' {
+    stop = stop - 1
+  }
+  let rec = String::from_array(stream.chars[start:stop])
   stream.offset = n
   compact_pipe_stream(stream)
   Some(rec)
@@ -1494,15 +1565,23 @@ fn Interp::next_record_of(
     }
     let mut end = start
     let mut next = n
+    let mut found_sep = false
     while end + 1 < n {
       if chars[end] == '\n' && chars[end + 1] == '\n' {
         next = end + 2
         while next < n && chars[next] == '\n' {
           next = next + 1
         }
+        found_sep = true
         break
       }
       end = end + 1
+    }
+    if !found_sep {
+      end = n
+      while end > start && chars[end - 1] == '\n' {
+        end = end - 1
+      }
     }
     stream.offset = next
     Some(String::from_array(chars[start:end]))
@@ -1767,7 +1846,7 @@ fn Interp::flush_stdout(self : Interp) -> Unit raise AwkError {
 
 ///|
 /// Buffers standard output; the CLI streams it in bounded chunks on native
-/// targets while library runs collect every byte for `output()`.
+/// and Node js targets while library runs collect every byte for `output()`.
 fn Interp::write_stdout_buffer(
   self : Interp,
   text : String,
@@ -1828,11 +1907,11 @@ fn Interp::write_named_target(
 }
 
 ///|
-/// Redirections keep the first-open mode until close(). On native and js
-/// targets a buffered file handle is flushed at 64K characters and at every
-/// point where the file must be visible to a command, getline, fflush() or
-/// close(); wasm and wasm-gc batch in memory and write the whole content at
-/// those sync points.
+/// Redirections keep the first-open mode until close(). On native, js and
+/// wasm targets a buffered file handle is flushed at 64K characters and at
+/// every point where the file must be visible to a command, getline,
+/// fflush() or close(); wasm-gc batches in memory and writes the whole
+/// content at those sync points.
 fn Interp::write_file_target(
   self : Interp,
   name : String,
@@ -2268,16 +2347,19 @@ fn Interp::run_body(self : Interp) -> Unit raise AwkError {
       self.exit_code = code
       begin_exit = true
     }
-    NextSignal => raise AwkError("next is not allowed in BEGIN")
-    NextFileSignal => raise AwkError("nextfile is not allowed in BEGIN")
-    BreakSignal => raise AwkError("break outside of loop")
-    ContinueSignal => raise AwkError("continue outside of loop")
-    ReturnSignal(_) => raise AwkError("return outside of function")
+    NextSignal | NextFileSignal | BreakSignal | ContinueSignal =>
+      raise AwkError("illegal break, continue, next or nextfile from BEGIN")
+    ReturnSignal(_) => raise AwkError("return not in function")
     e => raise e
   }
   if !begin_exit &&
     (self.prog.rules.length() > 0 || self.prog.end_blocks.length() > 0) {
-    self.main_loop()
+    self.main_loop() catch {
+      BreakSignal => raise AwkError("break illegal outside of loop")
+      ContinueSignal => raise AwkError("continue illegal outside of loop")
+      ReturnSignal(_) => raise AwkError("return not in function")
+      e => raise e
+    }
   }
   try {
     for block in self.prog.end_blocks {
@@ -2285,11 +2367,9 @@ fn Interp::run_body(self : Interp) -> Unit raise AwkError {
     }
   } catch {
     ExitSignal(code) => self.exit_code = code
-    NextSignal => raise AwkError("next is not allowed in END")
-    NextFileSignal => raise AwkError("nextfile is not allowed in END")
-    BreakSignal => raise AwkError("break outside of loop")
-    ContinueSignal => raise AwkError("continue outside of loop")
-    ReturnSignal(_) => raise AwkError("return outside of function")
+    NextSignal | NextFileSignal | BreakSignal | ContinueSignal =>
+      raise AwkError("illegal break, continue, next or nextfile from END")
+    ReturnSignal(_) => raise AwkError("return not in function")
     e => raise e
   }
 }

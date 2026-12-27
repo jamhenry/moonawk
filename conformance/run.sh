@@ -135,7 +135,7 @@ for t in T.*; do
 done
 
 # Self-checking locale semantics suite (LC_CTYPE, LC_COLLATE, LC_NUMERIC).
-oldawk=$ref_awk awk=$awk_bin sh "$here/locale.sh" >"locale.log" 2>&1
+oldawk=$ref_awk awk=$awk_bin sh "$here/locale.sh" >"locale.sh.log" 2>&1
 report locale.sh
 
 echo "----------------------------------------"
