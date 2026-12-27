@@ -2317,8 +2317,21 @@ pub fn Interp::run(self : Interp) -> Unit raise AwkError {
 }
 
 ///|
-/// Convenience entry point for embedding: Runs `program_text` over `input`
-/// and returns what the program printed to standard output.
+/// Convenience entry point for embedding: runs `program_text` over `input`
+/// and returns what the program printed to standard output. Locale categories
+/// come from the process environment; pass an explicit `Locale` with
+/// `interpret_with_locale` for reproducible locale behavior.
+///
+/// # Example
+/// ```mbt check
+/// test {
+///   let input = "moonbitlang/x 0.5.10 runtime\n" +
+///     "moonbitlang/core 0.6.0 runtime\n" +
+///     "tooling/cli 1.2.0 dev\n"
+///   let out = @moonawk.interpret("$3 == \"dev\" { print $1 }", input)
+///   assert_eq(out, "tooling/cli\n")
+/// }
+/// ```
 pub fn interpret(
   program_text : String,
   input : String,
@@ -2327,7 +2340,20 @@ pub fn interpret(
 }
 
 ///|
-/// Like `interpret`, under an explicit locale profile.
+/// Like `interpret`, under an explicit locale profile instead of reading
+/// locale variables from the process environment.
+///
+/// # Example
+/// ```mbt check
+/// test {
+///   let env : Map[String, String] = Map([("LC_NUMERIC", "de_DE.UTF-8")])
+///   let locale = @moonawk.Locale::resolve(env)
+///   let out = @moonawk.interpret_with_locale(
+///     "BEGIN { printf \"%.1f\\n\", 2.5 }", "", locale,
+///   )
+///   assert_eq(out, "2,5\n")
+/// }
+/// ```
 pub fn interpret_with_locale(
   program_text : String,
   input : String,

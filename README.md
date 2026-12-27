@@ -11,7 +11,7 @@ with an emphasis on conformance testing against
 > (`print | cmd`), `close()`, `fflush()` and `system()` (subprocesses on
 > native targets), a CLI and an embeddable library API. Native CLI builds
 > stream standard output and `cmd | getline` records, and buffer redirected
-> files through native handles. CI runs 116 unit tests on
+> files through native handles. CI runs 118 tests (116 unit tests and 2 API doc-tests) on
 > wasm/wasm-gc/js/native and a differential conformance suite
 > against `original-awk`: 33 of 33 suites pass byte for byte, including
 > `T.utf`, `T.utfre`, `T.utf8bad` and `T.latin1` (the skipped suites and the
@@ -130,7 +130,9 @@ script fully in memory and returns the accumulated output, so embedding
 needs no process or temporary files. Syntax and runtime errors raise
 `@moonawk.AwkError(msg)`. `interpret_with_locale(program, input, locale)`
 takes an explicit `Locale` profile instead of reading locale variables
-from the process environment like `interpret`.
+from the process environment like `interpret`. Both `interpret` and
+`interpret_with_locale` also have runnable `# Example` doc-tests in their
+API doc comments that `moon test` compiles and runs.
 
 As a CLI, build and run against the bundled sample data (current `moon`
 names the native binary `main.exe` on all hosts; older Linux/macOS builds
@@ -264,5 +266,6 @@ and `0.1.4` predates the POSIX.1-2017 locale semantics (`LC_CTYPE`,
 `LC_COLLATE`, `LC_NUMERIC`); `0.1.5` predates the native streaming I/O
 changes above (bounded stdout buffering, buffered redirected files and
 streaming `cmd | getline`); `0.1.6` predates the wasm/wasm-gc/js redirect
-batching above; and `0.1.7` predates the regex engine reuse and the
-blackbox public API tests added since; use `0.1.8` or later.
+batching above; `0.1.7` predates the regex engine reuse and the blackbox
+public API tests added since; and `0.1.8` predates the `interpret` and
+`interpret_with_locale` API doc-tests; use `0.1.9` or later.

@@ -1,2 +1,3 @@
 * text=auto eol=lf
 conformance/testdir/** -text
+conformance/testdir/** linguist-vendored

@@ -6,5 +6,5 @@
 
 ///|
 pub fn version() -> String {
-  "0.1.8"
+  "0.1.9"
 }
