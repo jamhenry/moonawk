@@ -132,13 +132,12 @@ needs no process or temporary files. Syntax and runtime errors raise
 takes an explicit `Locale` profile instead of reading locale variables
 from the process environment like `interpret`.
 
-As a CLI, build and run against the bundled sample data:
+As a CLI, build and run against the bundled sample data (current `moon`
+names the native binary `main.exe` on all hosts; older Linux/macOS builds
+name it `main` — check `_build/native/release/build/cmd/main/` if unsure):
 
 ```sh
 moon build cmd/main --target native --release
-# on Linux/macOS:
-_build/native/release/build/cmd/main/main '{print $1}' examples/logagg/access.log
-# on Windows:
 _build/native/release/build/cmd/main/main.exe '{print $1}' examples/logagg/access.log
 ```
 

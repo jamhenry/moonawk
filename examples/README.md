@@ -5,7 +5,7 @@ CLI. Build once:
 
 ```sh
 moon build --target native --release
-BIN=_build/native/release/build/cmd/main/main.exe   # main on Linux/macOS
+BIN=_build/native/release/build/cmd/main/main.exe   # main.exe on current moon; main on older builds
 ```
 
 Every command below also works on the wasm-gc build through `moonrun`:
