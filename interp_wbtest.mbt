@@ -107,6 +107,27 @@ test "split" {
     run_awk("BEGIN { n = split(\"  a  b \", arr); print n }", ""),
     content="2\n",
   )
+  inspect(
+    run_awk(
+      "BEGIN { n = split(\"a.b\", a, /./); m = split(\"axxb\", b, /x*/); print n, a[2], m, b[1], b[2] }",
+      "",
+    ),
+    content="4  2 a b\n",
+  )
+  inspect(
+    run_awk(
+      "BEGIN { n = split(\"a b  c\", a, \" \"); m = split(\"a b  c\", b, / /); print n, m, (\"[\" b[3] \"]\") }",
+      "",
+    ),
+    content="3 4 []\n",
+  )
+  inspect(
+    run_awk(
+      "BEGIN { a[\"old\"] = 9; n = split(\"012 x\", a, \" \"); print (\"old\" in a), n, (a[1] == 12), (a[2] == \"x\") }",
+      "",
+    ),
+    content="0 2 1 1\n",
+  )
 }
 
 ///|
@@ -118,6 +139,13 @@ test "match and rstart" {
   inspect(
     run_awk("BEGIN { match(\"abc\", /z/); print RSTART, RLENGTH }", ""),
     content="0 -1\n",
+  )
+  inspect(
+    run_awk(
+      "BEGIN { print (\"[\" ~ /[[:foo:]]/), (\"[]\" ~ /[[:foo:]]/), (\"o]\" ~ /[[:foo:]]/) }",
+      "",
+    ),
+    content="0 1 1\n",
   )
 }
 
@@ -217,6 +245,23 @@ test "strnum comparison" {
     content="ge\n",
   )
   inspect(run_awk("{ if ($1 == 10) print \"eq\" }", "10.0\n"), content="eq\n")
+  inspect(
+    run_awk(
+      "BEGIN { CONVFMT = \"%.2f\"; a = 1.234; print (a == \"1.23\"), (a == \"1.234\"), (a < \"1.24\") }",
+      "",
+    ),
+    content="1 0 1\n",
+  )
+  inspect(
+    run_awk(
+      "BEGIN { print (\"abc\" < \"B\"), (\"2\" < 10), (\"2\" < \"10\") }", "",
+    ),
+    content="0 0 0\n",
+  )
+  inspect(
+    run_awk("{ print ($1 < 10), ($1 == 2), ($1 < \"10\") }", "2\n"),
+    content="1 1 0\n",
+  )
 }
 
 ///|
@@ -274,6 +319,16 @@ test "regex literal ends match operand" {
 test "overflowing numeric strings compare as strings" {
   inspect(run_awk("{ print ($1 == $2) }", "2e1000 2.0e1000\n"), content="0\n")
   inspect(run_awk("{ print ($1 == $2) }", "2e100 2.000e100\n"), content="1\n")
+  inspect(
+    run_awk(
+      "BEGIN { print (2e1000 + 0), (0e999 + 0), (1e-99999999999 + 0) }", "",
+    ),
+    content="0 0 0\n",
+  )
+  inspect(
+    run_awk("{ print ($1 + 0), ($1 == \"2e1000\"), ($1 == 2) }", "2e1000\n"),
+    content="0 1 0\n",
+  )
 }
 
 ///|
@@ -309,6 +364,24 @@ test "sprintf and misc" {
     run_awk("BEGIN { print toupper(\"aBc\") \" \" tolower(\"aBc\") }", ""),
     content="ABC abc\n",
   )
+  inspect(
+    run_awk(
+      "BEGIN { print index(\"\", \"\"), index(\"abc\", \"\"), index(\"abc\", \"c\"), index(\"abc\", \"d\") }",
+      "",
+    ),
+    content="0 1 3 0\n",
+  )
+  inspect(
+    run_awk("{ print length(), length, toupper(), tolower() }", "Ab\n"),
+    content="2 2 AB ab\n",
+  )
+  inspect(
+    run_awk(
+      "BEGIN { print fflush(), fflush(\"\"), fflush(\"moonawk_never_opened_file_xyz\") }",
+      "",
+    ),
+    content="0 0 -1\n",
+  )
 }
 
 ///|
@@ -316,6 +389,20 @@ test "math builtins" {
   inspect(run_awk("BEGIN { print int(3.9), int(-3.9) }", ""), content="3 -3\n")
   inspect(run_awk("BEGIN { print sqrt(16) }", ""), content="4\n")
   inspect(run_awk("BEGIN { print exp(0), log(1) }", ""), content="1 0\n")
+  inspect(
+    run_awk(
+      "BEGIN { print sqrt(-1), log(-1), log(0), exp(1000), exp(-1000), (-2)^0.5, 0^(-1), 10^400; print \"after\", 2^(-3), 10^3, atan2(1) }",
+      "",
+    ),
+    content="1 1 1 1 1 1 1 1\nafter 0.125 1000 1\n",
+  )
+  inspect(
+    run_awk(
+      "BEGIN { n = (1e308 * 10) - (1e308 * 10); print (n == n), (n != n), (n != 1), (n == 1), (n < 1), (n >= 1) }",
+      "",
+    ),
+    content="0 1 0 0 0 0\n",
+  )
 }
 
 ///|
@@ -364,7 +451,19 @@ test "command-line assignment escapes" {
   )
   inspect(
     run_awk_ops("BEGIN { getline; print x }", ["x=\\x41\\x42"], "go\n"),
-    content="AB\n",
+    content="x41x42\n",
+  )
+  inspect(
+    run_awk_ops("BEGIN { getline; print x }", ["x=a\\zb"], "go\n"),
+    content="azb\n",
+  )
+  inspect(
+    run_awk_ops("BEGIN { getline; print x }", ["x=\\129"], "go\n"),
+    content="Y\n",
+  )
+  inspect(
+    run_awk_ops("BEGIN { getline; print x, length(x) }", ["x=end\\"], "go\n"),
+    content="end\\ 4\n",
   )
   inspect(
     run_awk_ops(
@@ -402,6 +501,43 @@ test "builtin argument errors" {
     run_awk("BEGIN { foo() }", ""),
     content="ERR: calling undefined function foo",
   )
+  let bad_exprs = [
+    "substr(\"a\")", "substr(\"a\", 1, 2, 3)", "index(\"a\")", "index(\"a\", \"b\", \"c\")",
+    "index(\"a\", /b/)", "match(\"a\")", "match(\"a\", \"b\", c)", "split(\"a\")",
+    "split(\"a b\", \"x\")", "split(\"a\", x, \",\", 4)", "sub(/a/)", "sub(/a/, \"b\", 1+1)",
+    "gsub(/a/, \"b\", \"str\")", "sprintf()", "close()", "close(\"a\", \"b\")",
+  ]
+  let mut rejected = 0
+  for e in bad_exprs {
+    let tag = try {
+      let _ = parse_program("{ if (0) { y = " + e + " } }")
+      "ok"
+    } catch {
+      ParseError(_) => "parse-error"
+    }
+    if tag == "parse-error" {
+      rejected = rejected + 1
+    }
+  }
+  assert_eq(rejected, 16)
+  let good_exprs = [
+    "substr(\"a\", 1)", "substr(\"a\", 1, 2)", "index(\"a\", \"b\")", "match(\"a\", /b/)",
+    "split(\"a b\", a)", "split(\"a b\", a, / /)", "sub(/a/, \"b\")", "sub(/a/, \"b\", $1)",
+    "gsub(/a/, \"b\", arr[1])", "sprintf(\"%d\", 1)", "close(\"x\")",
+  ]
+  let mut accepted = 0
+  for e in good_exprs {
+    let tag = try {
+      let _ = parse_program("BEGIN { y = " + e + " }")
+      "ok"
+    } catch {
+      ParseError(_) => "error"
+    }
+    if tag == "ok" {
+      accepted = accepted + 1
+    }
+  }
+  assert_eq(accepted, 11)
 }
 
 ///|
@@ -581,4 +717,43 @@ test "redirect buffering and sync points" {
   }
   expected.write_string("tail\n")
   assert_eq(@fs.read_file_to_string(name), expected.to_string())
+  let f1 = "moonawk_getline_unit1.tmp"
+  let f2 = "moonawk_getline_unit2.tmp"
+  defer (@fs.remove_file(f1) catch { _ => () })
+  defer (@fs.remove_file(f2) catch { _ => () })
+  @fs.write_bytes_to_file(f1, b"l1\nl2\nl3\n")
+  @fs.write_bytes_to_file(f2, b"m1\nm2\n")
+  inspect(
+    run_awk(
+      "BEGIN { print (getline a < \"moonawk_getline_unit1.tmp\"), a; print (getline a < \"moonawk_getline_unit1.tmp\"), a; print (getline < \"moonawk_getline_unit1.tmp\"), $0; print (getline a < \"moonawk_getline_unit1.tmp\"), a; print close(\"moonawk_getline_unit1.tmp\"); print close(\"moonawk_getline_unit1.tmp\"); getline b < \"moonawk_getline_unit1.tmp\"; print b; close(\"moonawk_getline_unit1.tmp\") }",
+      "",
+    ),
+    content="1 l1\n1 l2\n1 l3\n0 l2\n0\n-1\nl1\n",
+  )
+  inspect(
+    run_awk(
+      "BEGIN { print (getline < \"moonawk_no_such_file_xyz\"); print (getline x < \"moonawk_no_such_file_xyz\"); print (getline < \".\") }",
+      "",
+    ),
+    content="-1\n-1\n-1\n",
+  )
+  inspect(
+    run_awk_ops(
+      "BEGIN { while ((getline) > 0) printf \"%s|%d|%d|%s|%s\\n\", FILENAME, FNR, NR, x, $0; printf \"END|%s\\n\", x }",
+      [f1, "x=42", f2],
+      "",
+    ),
+    content="moonawk_getline_unit1.tmp|1|1||l1\nmoonawk_getline_unit1.tmp|2|2||l2\nmoonawk_getline_unit1.tmp|3|3||l3\nmoonawk_getline_unit2.tmp|1|4|42|m1\nmoonawk_getline_unit2.tmp|2|5|42|m2\nEND|42\n",
+  )
+  inspect(
+    run_awk_ops("{ getline x; print NR, FNR, $0, x }", [f1], ""),
+    content="2 2 l1 l2\n3 3 l3 l2\n",
+  )
+  inspect(
+    run_awk(
+      "BEGIN { FS = \",\"; getline; FS = \":\"; print $1, $2; getline; print $1, $2 }",
+      "a,b\nc:d\n",
+    ),
+    content="a b\nc d\n",
+  )
 }

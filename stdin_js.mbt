@@ -65,6 +65,97 @@ extern "js" fn JsFdIoResult::message(self : JsFdIoResult) -> String =
   #| result => result.error
 
 ///|
+#external
+priv type JsFStatResult
+
+///|
+#module("node:fs")
+extern "js" fn node_fs_open_sync(path : String, flags : String) -> Int32 = "openSync"
+
+///|
+#module("node:fs")
+extern "js" fn node_fs_fstat_sync(fd : Int32) -> JsFStatResult = "fstatSync"
+
+///|
+#module("node:fs")
+extern "js" fn node_fs_close_sync(fd : Int32) -> Unit = "closeSync"
+
+///|
+extern "js" fn js_open_input_fd(
+  open_fn : (String, String) -> Int32,
+  fstat_fn : (Int32) -> JsFStatResult,
+  close_fn : (Int32) -> Unit,
+  path : String,
+) -> Int32 =
+  #| (openFn, fstatFn, closeFn, path) => {
+  #|   try {
+  #|     const fd = openFn(path, "r");
+  #|     try {
+  #|       if (fstatFn(fd).isDirectory()) { closeFn(fd); return -1; }
+  #|     } catch (ignored) {}
+  #|     return fd;
+  #|   } catch (error) { return -1; }
+  #| }
+
+///|
+extern "js" fn js_close_input_fd(
+  close_fn : (Int32) -> Unit,
+  fd : Int32,
+) -> Bool =
+  #| (closeFn, fd) => {
+  #|   try { closeFn(fd); return true; }
+  #|   catch (error) { return false; }
+  #| }
+
+///|
+fn bytes_prefix(buf : FixedArray[Byte], n : Int32) -> Bytes {
+  let out : Array[Byte] = []
+  let mut i = 0
+  while i < n {
+    out.push(buf[i])
+    i = i + 1
+  }
+  Bytes::from_array(out)
+}
+
+///|
+/// Reads up to 64 KiB from fd 0 via Node fs; empty Bytes means EOF.
+fn read_stdin_chunk() -> Bytes raise AwkError {
+  let buf : FixedArray[Byte] = FixedArray::make(65536, 0)
+  let res = js_read_fd(node_fs_read_sync, 0, buf, 65536)
+  if !res.is_ok() {
+    raise AwkError("can't read standard input: \{res.message()}")
+  }
+  bytes_prefix(buf, res.count())
+}
+
+///|
+/// Opens a file with sequential offset reads (position = null); -1 on failure or directory.
+fn open_input_file(name : String) -> Int32 {
+  js_open_input_fd(
+    node_fs_open_sync, node_fs_fstat_sync, node_fs_close_sync, name,
+  )
+}
+
+///|
+fn read_input_chunk(handle : Int32, name : String) -> Bytes raise AwkError {
+  if handle < 0 {
+    raise AwkError("can't read file '\{name}'")
+  }
+  let buf : FixedArray[Byte] = FixedArray::make(65536, 0)
+  let res = js_read_fd(node_fs_read_sync, handle, buf, 65536)
+  if !res.is_ok() {
+    raise AwkError("can't read file '\{name}': \{res.message()}")
+  }
+  bytes_prefix(buf, res.count())
+}
+
+///|
+fn close_input_file(handle : Int32) -> Bool {
+  handle >= 0 && js_close_input_fd(node_fs_close_sync, handle)
+}
+
+///|
 fn write_fd_all(fd : Int32, bytes : Bytes) -> Bool {
   let n = bytes.length()
   if n == 0 {

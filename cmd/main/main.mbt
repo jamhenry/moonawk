@@ -43,12 +43,12 @@ fn unescape(raw : Bytes, loc : @lib.Locale) -> String {
     let b = raw[i]
     if b == 92 && i + 1 < n {
       let e = raw[i + 1].to_int()
-      if e >= 48 && e <= 55 {
+      if e >= 48 && e <= 57 {
         let mut value = 0
         let mut digits = 0
         while digits < 3 && i + 1 + digits < n {
           let d = raw[i + 1 + digits].to_int()
-          if d < 48 || d > 55 {
+          if d < 48 || d > 57 {
             break
           }
           value = value * 8 + (d - 48)
@@ -362,10 +362,18 @@ fn run_awk(
   }
   interp.run() catch {
     @lib.AwkError(msg) => {
+      let pending = interp.output()
+      if pending.length() > 0 {
+        write_stdout(pending, loc)
+      }
       eprintln("moonawk: \{msg}")
       @env.exit(2)
     }
     _ => {
+      let pending = interp.output()
+      if pending.length() > 0 {
+        write_stdout(pending, loc)
+      }
       eprintln("moonawk: runtime error")
       @env.exit(2)
     }
@@ -435,8 +443,10 @@ fn main {
       }
     } else if prog_text is None && prog_files.length() == 0 {
       prog_text = Some(loc.decode(raw_argv[i]))
+      options_done = true
       i = i + 1
     } else {
+      options_done = true
       if looks_like_assignment(raw_argv[i]) {
         if has_newline_after_eq(raw_argv[i]) {
           usage_error("newline in string")

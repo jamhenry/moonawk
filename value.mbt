@@ -59,6 +59,7 @@ pub fn looks_numeric(s : String, radix~ : Char = '.') -> Bool {
   while i < n && value_is_space(cs[i]) {
     i = i + 1
   }
+  let token_start = i
   if i < n && (cs[i] == '+' || cs[i] == '-') {
     i = i + 1
   }
@@ -92,6 +93,7 @@ pub fn looks_numeric(s : String, radix~ : Char = '.') -> Bool {
     }
     i = j
   }
+  let token_end = i
   while i < n && value_is_space(cs[i]) {
     i = i + 1
   }
@@ -101,12 +103,38 @@ pub fn looks_numeric(s : String, radix~ : Char = '.') -> Bool {
   // onetrueawk's is_valid_number() rejects strings whose strtod conversion
   // overflows (ERANGE): a field like "2e1000" is not a numeric string and
   // compares as plain text.
-  !parse_num_prefix(s, radix~).is_inf()
+  parse_decimal_range(cs, token_start, token_end, radix) is Some(_)
+}
+
+///|
+fn parse_decimal_range(
+  cs : Array[Char],
+  start : Int32,
+  end : Int32,
+  radix : Char,
+) -> Double? {
+  let buf : Array[Char] = []
+  for i in start..<end {
+    let c = cs[i]
+    if radix != '.' && c == radix {
+      buf.push('.')
+    } else {
+      buf.push(c)
+    }
+  }
+  let text = String::from_array(buf)
+  let v = @string.parse_double(text) catch { _ => return None }
+  if v.is_inf() {
+    None
+  } else {
+    Some(v)
+  }
 }
 
 ///|
 /// Numeric value of the longest numeric prefix, like strtod: leading blanks
-/// and a trailing exponent are accepted; no digits yields 0.
+/// and a trailing exponent are accepted; no digits yields 0, and an
+/// overflowing magnitude converts to 0 like onetrueawk's getfval() on ERANGE.
 pub fn parse_num_prefix(s : String, radix~ : Char = '.') -> Double {
   let cs = s.to_array()
   let n = cs.length()
@@ -114,66 +142,42 @@ pub fn parse_num_prefix(s : String, radix~ : Char = '.') -> Double {
   while i < n && value_is_space(cs[i]) {
     i = i + 1
   }
-  let mut negative = false
+  let start = i
   if i < n && (cs[i] == '+' || cs[i] == '-') {
-    negative = cs[i] == '-'
     i = i + 1
   }
-  let mut value = 0.0
-  let mut any = false
+  let mut digits = 0
   while i < n && char_is_digit(cs[i]) {
-    value = value * 10.0 + (cs[i].to_int() - 48).to_double()
-    any = true
+    digits = digits + 1
     i = i + 1
   }
   if i < n && (cs[i] == '.' || cs[i] == radix) {
     i = i + 1
-    let mut scale = 0.1
     while i < n && char_is_digit(cs[i]) {
-      value = value + (cs[i].to_int() - 48).to_double() * scale
-      scale = scale * 0.1
-      any = true
+      digits = digits + 1
       i = i + 1
     }
   }
-  if !any {
+  if digits == 0 {
     return 0.0
   }
   if i < n && (cs[i] == 'e' || cs[i] == 'E') {
     let mut j = i + 1
-    let mut exp_negative = false
     if j < n && (cs[j] == '+' || cs[j] == '-') {
-      exp_negative = cs[j] == '-'
       j = j + 1
     }
     let mut exp_digits = 0
-    let mut exponent = 0
     while j < n && char_is_digit(cs[j]) {
-      if exponent < 400 {
-        exponent = exponent * 10 + (cs[j].to_int() - 48)
-      }
       exp_digits = exp_digits + 1
       j = j + 1
     }
     if exp_digits > 0 {
       i = j
-      let mut scale = 1.0
-      let mut k = 0
-      while k < exponent {
-        scale = scale * 10.0
-        k = k + 1
-      }
-      if exp_negative {
-        value = value / scale
-      } else {
-        value = value * scale
-      }
     }
   }
-  if negative {
-    -value
-  } else {
-    value
+  match parse_decimal_range(cs, start, i, radix) {
+    Some(v) => v
+    None => 0.0
   }
 }
 
@@ -277,13 +281,18 @@ pub fn Value::cmp(self : Value, other : Value) -> Int32 {
 /// Locale-aware comparison: numeric strings use the locale radix for
 /// conversion, string comparison uses the locale collation order, and
 /// numeric-to-string coercion uses the locale radix.
-fn Value::cmp_locale(self : Value, other : Value, locale : Locale) -> Int32 {
+fn Value::cmp_locale(
+  self : Value,
+  other : Value,
+  locale : Locale,
+  convfmt~ : String = "%.6g",
+) -> Int32 {
   match (self, other) {
     (VStr(_), _) | (_, VStr(_)) =>
       collate_compare(
         locale.collate,
-        self.to_str_default(radix=locale.radix),
-        other.to_str_default(radix=locale.radix),
+        self.to_str(convfmt, radix=locale.radix),
+        other.to_str(convfmt, radix=locale.radix),
       )
     _ => {
       let a = self.to_num(radix=locale.radix)

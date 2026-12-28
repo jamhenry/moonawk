@@ -6,6 +6,82 @@ extern "C" fn read_stdin_chunk_ffi(
 ) -> Int32 = "moonawk_read_stdin"
 
 ///|
+#borrow(path)
+extern "C" fn open_read_ffi(path : FixedArray[Byte], len : Int32) -> Int32 = "moonawk_open_read"
+
+///|
+#borrow(buf)
+extern "C" fn read_fd_ffi(
+  fd : Int32,
+  buf : FixedArray[Byte],
+  len : Int32,
+) -> Int32 = "moonawk_read_fd"
+
+///|
+extern "C" fn close_fd_ffi(fd : Int32) -> Int32 = "moonawk_close_fd"
+
+///|
+fn bytes_prefix(buf : FixedArray[Byte], n : Int32) -> Bytes {
+  let out : Array[Byte] = []
+  let mut i = 0
+  while i < n {
+    out.push(buf[i])
+    i = i + 1
+  }
+  Bytes::from_array(out)
+}
+
+///|
+fn path_fixed_array(name : String) -> FixedArray[Byte] {
+  let bytes = string_to_bytes(name)
+  let n = bytes.length()
+  let out : FixedArray[Byte] = FixedArray::make(n, 0)
+  let mut i = 0
+  while i < n {
+    out[i] = bytes[i]
+    i = i + 1
+  }
+  out
+}
+
+///|
+/// Reads up to 64 KiB from fd 0 sequentially; empty Bytes means EOF.
+fn read_stdin_chunk() -> Bytes raise AwkError {
+  let buf : FixedArray[Byte] = FixedArray::make(65536, 0)
+  let n = read_stdin_chunk_ffi(buf, 65536)
+  if n < 0 {
+    raise AwkError("can't read standard input")
+  }
+  bytes_prefix(buf, n)
+}
+
+///|
+/// Opens a file for sequential reading; -1 when missing, unreadable, or a directory.
+fn open_input_file(name : String) -> Int32 {
+  let p = path_fixed_array(name)
+  open_read_ffi(p, p.length())
+}
+
+///|
+/// Reads the next chunk from an open input handle; empty Bytes means EOF.
+fn read_input_chunk(handle : Int32, name : String) -> Bytes raise AwkError {
+  if handle < 0 {
+    raise AwkError("can't read file '\{name}'")
+  }
+  let buf : FixedArray[Byte] = FixedArray::make(65536, 0)
+  let n = read_fd_ffi(handle, buf, 65536)
+  if n < 0 {
+    raise AwkError("can't read file '\{name}'")
+  }
+  bytes_prefix(buf, n)
+}
+
+///|
+fn close_input_file(handle : Int32) -> Bool {
+  handle >= 0 && close_fd_ffi(handle) == 0
+}
+
+///|
 pub fn read_stdin_bytes() -> Bytes raise AwkError {
   let chunks : Array[FixedArray[Byte]] = []
   let sizes : Array[Int32] = []
@@ -176,7 +252,7 @@ pub fn open_command_writer(
   let cmd_bytes = string_to_byte_array(cmd, locale)
   let id = cmd_open_w_ffi(cmd_bytes, cmd_bytes.length())
   if id < 0 {
-    raise AwkError("can't open file \{cmd}")
+    raise AwkError("can't open pipe '\{cmd}' for writing")
   }
   id
 }

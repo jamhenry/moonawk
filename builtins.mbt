@@ -26,6 +26,53 @@ fn Interp::arg_str(
 }
 
 ///|
+/// Argument 0 of a BLTIN function: omitted arguments evaluate to `$0`,
+/// matching onetrueawk's `BLTIN '(' ')'` grammar production.
+fn Interp::bltin_num(
+  self : Interp,
+  args : Array[Expr],
+) -> Double raise AwkError {
+  if args.length() > 0 {
+    self.eval(args[0]).to_num(radix=self.locale.radix)
+  } else {
+    self.get_field(0).to_num(radix=self.locale.radix)
+  }
+}
+
+///|
+fn Interp::bltin_str(
+  self : Interp,
+  args : Array[Expr],
+) -> String raise AwkError {
+  if args.length() > 0 {
+    self.eval(args[0]).to_str(self.convfmt(), radix=self.locale.radix)
+  } else {
+    self.get_field(0).to_str(self.convfmt(), radix=self.locale.radix)
+  }
+}
+
+///|
+/// C pow() with onetrueawk's errcheck policy: domain/range failures warn on
+/// stderr and return 1.0 rather than aborting the program.
+fn pow_checked(x : Double, y : Double) -> Double {
+  let r = @math.pow(x, y)
+  if !x.is_nan() && !y.is_nan() && x < 0.0 && y != y.floor() {
+    eprintln("moonawk: warning: pow argument out of domain")
+    1.0
+  } else if x == 0.0 && y < 0.0 {
+    eprintln("moonawk: warning: pow result out of range")
+    1.0
+  } else if !x.is_inf() &&
+    !y.is_inf() &&
+    (r.is_inf() || (x != 0.0 && r.abs() < 2.2250738585072014e-308)) {
+    eprintln("moonawk: warning: pow result out of range")
+    1.0
+  } else {
+    r
+  }
+}
+
+///|
 fn Interp::split_fields(
   self : Interp,
   text : String,
@@ -65,7 +112,7 @@ fn Interp::split_fields(
     }
     return out
   }
-  if sep_chars.length() == 1 {
+  if sep_chars.length() == 1 && !regex_sep {
     let c = sep_chars[0]
     // In paragraph mode (RS = "") newline is always a field separator.
     let split_nl = paragraph && c != '\n'
@@ -85,7 +132,23 @@ fn Interp::split_fields(
   let engine = re.engine_on(chars)
   let mut pos = 0
   while pos <= n {
-    let mut found = re.find_in(engine, pos)
+    // onetrueawk's nematch() only accepts non-empty separator matches.
+    let mut found = None
+    let mut search = pos
+    while search <= n {
+      match re.find_in(engine, search) {
+        Some((s, e)) =>
+          if e > s {
+            found = Some((s, e))
+            break
+          } else if s >= n {
+            break
+          } else {
+            search = s + 1
+          }
+        None => break
+      }
+    }
     if paragraph {
       let mut k = pos
       while k < n && chars[k] != '\n' {
@@ -103,19 +166,10 @@ fn Interp::split_fields(
         out.push(String::from_array(chars[pos:n]))
         pos = n + 1
       }
-      Some((s, e)) =>
-        if e == s {
-          if s < n {
-            out.push(String::from_array(chars[s:s + 1]))
-            pos = s + 1
-          } else {
-            out.push("")
-            pos = n + 1
-          }
-        } else {
-          out.push(String::from_array(chars[pos:s]))
-          pos = e
-        }
+      Some((s, e)) => {
+        out.push(String::from_array(chars[pos:s]))
+        pos = e
+      }
     }
   }
   out
@@ -148,8 +202,8 @@ fn Interp::call_builtin(
       }
       VStr(format_values(fmt, vals, self.convfmt(), radix=self.locale.radix))
     }
-    "sin" => VNum(@math.sin(self.arg_num(args, 0)))
-    "cos" => VNum(@math.cos(self.arg_num(args, 0)))
+    "sin" => VNum(@math.sin(self.bltin_num(args)))
+    "cos" => VNum(@math.cos(self.bltin_num(args)))
     "atan2" =>
       if args.length() < 2 {
         eprintln(
@@ -157,32 +211,48 @@ fn Interp::call_builtin(
         )
         VNum(1.0)
       } else {
-        VNum(@math.atan2(self.arg_num(args, 0), self.arg_num(args, 1)))
+        VNum(@math.atan2(self.bltin_num(args), self.arg_num(args, 1)))
       }
     "exp" => {
-      let r = @math.exp(self.arg_num(args, 0))
-      if r.is_inf() || r.is_nan() {
-        raise AwkError("exp result out of range")
+      let x = self.bltin_num(args)
+      let r = @math.exp(x)
+      if !x.is_inf() && (r.is_inf() || (x < 0.0 && r < 2.2250738585072014e-308)) {
+        eprintln("moonawk: warning: exp result out of range")
+        VNum(1.0)
+      } else {
+        VNum(r)
       }
-      VNum(r)
     }
     "log" => {
-      let x = self.arg_num(args, 0)
-      if x <= 0.0 || x.is_nan() {
-        raise AwkError("log argument out of domain")
+      let x = self.bltin_num(args)
+      if x < 0.0 {
+        eprintln("moonawk: warning: log argument out of domain")
+        VNum(1.0)
+      } else if x == 0.0 {
+        eprintln("moonawk: warning: log result out of range")
+        VNum(1.0)
+      } else {
+        VNum(@math.ln(x))
       }
-      VNum(@math.ln(x))
     }
-    "sqrt" => VNum(self.arg_num(args, 0).sqrt())
-    "int" => VNum(self.arg_num(args, 0).trunc())
+    "sqrt" => {
+      let x = self.bltin_num(args)
+      if x < 0.0 {
+        eprintln("moonawk: warning: sqrt argument out of domain")
+        VNum(1.0)
+      } else {
+        VNum(x.sqrt())
+      }
+    }
+    "int" => VNum(self.bltin_num(args).trunc())
     "rand" => VNum(self.next_rand())
     "srand" => VNum(self.set_seed(args))
     "tolower" =>
-      VStr(ctype_convert_case(self.locale.ctype, self.arg_str(args, 0), false))
+      VStr(ctype_convert_case(self.locale.ctype, self.bltin_str(args), false))
     "toupper" =>
-      VStr(ctype_convert_case(self.locale.ctype, self.arg_str(args, 0), true))
+      VStr(ctype_convert_case(self.locale.ctype, self.bltin_str(args), true))
     "system" => {
-      let cmd = self.arg_str(args, 0)
+      let cmd = self.bltin_str(args)
       self.flush_stdout()
       self.flush_redirect_buffers()
       VNum(run_system_command(cmd, locale=self.locale).to_double())
@@ -460,13 +530,17 @@ fn Interp::builtin_match(
 }
 
 ///|
+fn mix64(z : UInt64) -> UInt64 {
+  let a = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL
+  let b = (a ^ (a >> 27)) * 0x94D049BB133111EBUL
+  b ^ (b >> 31)
+}
+
+///|
 fn Interp::next_rand(self : Interp) -> Double {
-  let mut x = self.rng_state
-  x = x ^ (x << 13)
-  x = x ^ (x >> 7)
-  x = x ^ (x << 17)
-  self.rng_state = x
-  (x >> 11).to_double() / 9007199254740992.0
+  let z = self.rng_state + 0x9E3779B97F4A7C15UL
+  self.rng_state = z
+  (mix64(z) >> 11).to_double() / 9007199254740992.0
 }
 
 ///|
@@ -479,7 +553,6 @@ fn Interp::set_seed(self : Interp, args : Array[Expr]) -> Double raise AwkError 
     (@env.now() / 1000UL).to_double()
   }
   self.rand_seed = seed
-  let bits = seed.to_int64().reinterpret_as_uint64()
-  self.rng_state = if bits == 0UL { 0x9E3779B97F4A7C15UL } else { bits | 1UL }
+  self.rng_state = mix64(seed.reinterpret_as_uint64())
   prev
 }

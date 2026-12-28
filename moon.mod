@@ -11,7 +11,7 @@
 
 name = "jamhenry/moonawk"
 
-version = "0.1.11"
+version = "0.1.12"
 
 readme = "README.md"
 

@@ -1,12 +1,17 @@
 #include "moonbit.h"
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
 
 #ifdef _WIN32
-#include <io.h>
 #include <fcntl.h>
+#include <io.h>
+#include <wchar.h>
+#include <windows.h>
 
 MOONBIT_FFI_EXPORT int32_t moonawk_read_stdin(uint8_t *buf, int32_t len) {
   static int binary = 0;
@@ -23,7 +28,7 @@ MOONBIT_FFI_EXPORT int32_t moonawk_read_stdin(uint8_t *buf, int32_t len) {
 
 #else
 #include <unistd.h>
-#include <errno.h>
+#include <fcntl.h>
 #include <sys/wait.h>
 
 // x/fs reads files with pread(), which fails with ESPIPE on pipes;
@@ -55,20 +60,27 @@ MOONBIT_FFI_EXPORT int32_t moonawk_write_stdout(uint8_t *buf, int32_t len) {
 // `print | cmd` writes through "w" handles. close() follows onetrueawk:
 // 0 on success, -1 when pclose() fails.
 
-#define MOONAWK_CMD_SLOTS 8
-
-static FILE *moonawk_cmds[MOONAWK_CMD_SLOTS];
+static FILE **moonawk_cmds = NULL;
+static size_t moonawk_cmds_cap = 0;
 
 static int32_t cmd_open_mode(uint8_t *cmd, int32_t len, const char *mode) {
-  int i;
+  size_t i;
   FILE *fp;
   char *text;
-  for (i = 0; i < MOONAWK_CMD_SLOTS; i++) {
+  for (i = 0; i < moonawk_cmds_cap; i++) {
     if (moonawk_cmds[i] == NULL)
       break;
   }
-  if (i == MOONAWK_CMD_SLOTS)
-    return -1;
+  if (i == moonawk_cmds_cap) {
+    size_t ncap = moonawk_cmds_cap == 0 ? 16 : moonawk_cmds_cap * 2;
+    FILE **ncmds = (FILE **)realloc(moonawk_cmds, ncap * sizeof(FILE *));
+    if (ncmds == NULL)
+      return -1;
+    memset(ncmds + moonawk_cmds_cap, 0,
+           (ncap - moonawk_cmds_cap) * sizeof(FILE *));
+    moonawk_cmds = ncmds;
+    moonawk_cmds_cap = ncap;
+  }
   text = (char *)malloc((size_t)len + 1);
   if (text == NULL)
     return -1;
@@ -78,8 +90,11 @@ static int32_t cmd_open_mode(uint8_t *cmd, int32_t len, const char *mode) {
   free(text);
   if (fp == NULL)
     return -1;
+#ifndef _WIN32
+  (void)fcntl(fileno(fp), F_SETFD, FD_CLOEXEC);
+#endif
   moonawk_cmds[i] = fp;
-  return i;
+  return (int32_t)i;
 }
 
 MOONBIT_FFI_EXPORT int32_t moonawk_cmd_open(uint8_t *cmd, int32_t len) {
@@ -93,7 +108,7 @@ MOONBIT_FFI_EXPORT int32_t moonawk_cmd_open_w(uint8_t *cmd, int32_t len) {
 MOONBIT_FFI_EXPORT int32_t moonawk_cmd_read(int32_t id, uint8_t *buf,
                                             int32_t len) {
   int fd;
-  if (id < 0 || id >= MOONAWK_CMD_SLOTS || moonawk_cmds[id] == NULL)
+  if (id < 0 || (size_t)id >= moonawk_cmds_cap || moonawk_cmds[id] == NULL)
     return -1;
 #ifdef _WIN32
   fd = _fileno(moonawk_cmds[id]);
@@ -119,7 +134,7 @@ MOONBIT_FFI_EXPORT int32_t moonawk_cmd_read(int32_t id, uint8_t *buf,
 
 MOONBIT_FFI_EXPORT int32_t moonawk_cmd_close(int32_t id) {
   int status;
-  if (id < 0 || id >= MOONAWK_CMD_SLOTS || moonawk_cmds[id] == NULL)
+  if (id < 0 || (size_t)id >= moonawk_cmds_cap || moonawk_cmds[id] == NULL)
     return -1;
   status = moonawk_pclose(moonawk_cmds[id]);
   moonawk_cmds[id] = NULL;
@@ -135,7 +150,7 @@ MOONBIT_FFI_EXPORT int32_t moonawk_cmd_close(int32_t id) {
 MOONBIT_FFI_EXPORT int32_t moonawk_cmd_write(int32_t id, uint8_t *buf,
                                              int32_t len) {
   FILE *fp;
-  if (id < 0 || id >= MOONAWK_CMD_SLOTS || moonawk_cmds[id] == NULL)
+  if (id < 0 || (size_t)id >= moonawk_cmds_cap || moonawk_cmds[id] == NULL)
     return -1;
   fp = moonawk_cmds[id];
   if (len > 0)
@@ -146,7 +161,7 @@ MOONBIT_FFI_EXPORT int32_t moonawk_cmd_write(int32_t id, uint8_t *buf,
 
 MOONBIT_FFI_EXPORT int32_t moonawk_cmd_close_w(int32_t id) {
   int status;
-  if (id < 0 || id >= MOONAWK_CMD_SLOTS || moonawk_cmds[id] == NULL)
+  if (id < 0 || (size_t)id >= moonawk_cmds_cap || moonawk_cmds[id] == NULL)
     return -1;
   status = moonawk_pclose(moonawk_cmds[id]);
   moonawk_cmds[id] = NULL;
@@ -190,4 +205,98 @@ MOONBIT_FFI_EXPORT int32_t moonawk_write_stderr(uint8_t *buf, int32_t len) {
   fwrite(buf, 1, (size_t)len, stderr);
   fflush(stderr);
   return ferror(stderr) ? -1 : 0;
+}
+
+// Sequential input files for `getline < file` and main file operands. x/fs
+// reads with pread(), which cannot stream FIFOs or character devices; these
+// use raw sequential read(2) / _read() on an owned descriptor. Directories
+// are rejected at open time so `getline < dir` returns -1 instead of failing.
+
+MOONBIT_FFI_EXPORT int32_t moonawk_open_read(uint8_t *path, int32_t len) {
+  char *text = (char *)malloc((size_t)len + 1);
+  int32_t fd = -1;
+  if (text == NULL)
+    return -1;
+  if (len > 0)
+    memcpy(text, path, (size_t)len);
+  text[len] = '\0';
+#ifdef _WIN32
+  {
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, text, len, NULL, 0);
+    if (wlen > 0) {
+      wchar_t *wpath = (wchar_t *)malloc((size_t)(wlen + 1) * sizeof(wchar_t));
+      if (wpath != NULL) {
+        if (MultiByteToWideChar(CP_UTF8, 0, text, len, wpath, wlen) == wlen) {
+          wpath[wlen] = L'\0';
+          fd = (int32_t)_wopen(wpath, _O_RDONLY | _O_BINARY | _O_NOINHERIT);
+        }
+        free(wpath);
+      }
+    } else {
+      fd = (int32_t)_open(text, _O_RDONLY | _O_BINARY | _O_NOINHERIT);
+    }
+  }
+  if (fd >= 0) {
+    struct _stat st;
+    if (_fstat((int)fd, &st) == 0 && (st.st_mode & _S_IFMT) == _S_IFDIR) {
+      _close((int)fd);
+      fd = -1;
+    }
+  }
+#else
+  {
+    int flags = O_RDONLY;
+#ifdef O_CLOEXEC
+    flags |= O_CLOEXEC;
+#endif
+    fd = (int32_t)open(text, flags);
+  }
+  if (fd >= 0) {
+    struct stat st;
+#ifdef FD_CLOEXEC
+    (void)fcntl((int)fd, F_SETFD, FD_CLOEXEC);
+#endif
+    if (fstat((int)fd, &st) == 0 && S_ISDIR(st.st_mode)) {
+      close((int)fd);
+      fd = -1;
+    }
+  }
+#endif
+  free(text);
+  return fd;
+}
+
+MOONBIT_FFI_EXPORT int32_t moonawk_read_fd(int32_t fd, uint8_t *buf,
+                                           int32_t len) {
+  if (fd < 0)
+    return -1;
+  if (len <= 0)
+    return 0;
+#ifdef _WIN32
+  {
+    int n;
+    do {
+      n = _read((int)fd, buf, (unsigned)len);
+    } while (n < 0 && errno == EINTR);
+    return n < 0 ? -1 : (int32_t)n;
+  }
+#else
+  {
+    ssize_t n;
+    do {
+      n = read((int)fd, buf, (size_t)len);
+    } while (n < 0 && errno == EINTR);
+    return n < 0 ? -1 : (int32_t)n;
+  }
+#endif
+}
+
+MOONBIT_FFI_EXPORT int32_t moonawk_close_fd(int32_t fd) {
+  if (fd < 0)
+    return -1;
+#ifdef _WIN32
+  return _close((int)fd) == 0 ? 0 : -1;
+#else
+  return close((int)fd) == 0 ? 0 : -1;
+#endif
 }

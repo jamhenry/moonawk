@@ -487,11 +487,11 @@ fn RegexParser::parse_bracket(self : RegexParser) -> RegexNode raise RegexError 
       }
       if found {
         let name = String::from_array(self.chars[self.pos + 2:j])
-        self.pos = j + 2
         if is_known_class_name(name) {
+          self.pos = j + 2
           items.push(CNamed(name))
+          continue
         }
-        continue
       }
     }
     if c == '[' && self.peek_at(1) == Some('=') {

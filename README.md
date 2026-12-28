@@ -10,9 +10,10 @@ with an emphasis on conformance testing against
 > (`>`, `>>`, `<`), every POSIX form of `getline`, output pipes
 > (`print | cmd`), `close()`, `fflush()` and `system()` (subprocesses on
 > native targets), a CLI and an embeddable library API. Native and Node.js
-> CLI builds stream standard output in bounded chunks (native `cmd | getline`
-> also streams records), and native, Node.js and wasm builds buffer
-> redirected files through file handles. CI runs 118 tests (116 unit tests
+> CLI builds stream standard output in bounded chunks (standard input,
+> regular input files and native `cmd | getline` also stream records), and
+> native, Node.js and wasm builds buffer redirected files through file
+> handles. CI runs 118 tests (116 unit tests
 > and 2 API doc-tests) on wasm/wasm-gc/js/native and a differential
 > conformance suite against `original-awk`: 33 of 33 suites pass byte for
 > byte, including `T.utf`, `T.utfre`, `T.utf8bad` and `T.latin1` (the skipped
@@ -68,10 +69,11 @@ own test suite.
   Danish/Norwegian and Spanish tailoring in matching language locales.
 - `LC_NUMERIC` selects the decimal separator for numeric input, string to
   number conversion and `printf`/`OFMT`/`CONVFMT` output. Numeric strings
-  accept both `.` and the locale radix as a single decimal separator, while
-  program literals and command-line assignments always use `.` as POSIX
-  requires. `LC_MESSAGES` diagnostics are English. Locale is resolved once
-  at startup from the environment.
+  (input fields, `getline` values, string-to-number conversions and `-v` or
+  operand `name=value` assignments) accept both `.` and the locale radix as
+  a single decimal separator; only program source literals always use `.`.
+  `LC_MESSAGES` diagnostics are English. Locale is resolved once at startup
+  from the environment.
 - `FPAT` field splitting: after `FPAT` is assigned (and its value is not
   `""`), fields are the non-empty, non-overlapping matches of the `FPAT`
   regular expression, with unmatched text between matches skipped. The last
@@ -176,8 +178,9 @@ Or run without a separate build step (`--` passes the rest as awk arguments):
 moon run cmd/main --target native --release -- '{print $1}' examples/logagg/access.log
 ```
 
-The wasm-gc build runs under `moonrun`, and file operands work on Windows too
-(only reading from stdin is unavailable there; see Limitations):
+The wasm-gc build runs under `moonrun`, and both file operands and standard
+input work on Windows too (see Limitations for the Windows `moonrun` output
+fallback):
 
 ```sh
 moon build cmd/main --target wasm-gc --release
@@ -221,11 +224,17 @@ list of known deviations.
   native build. On wasm/wasm-gc/js, `system()` returns -1 and pipe
   operations raise `command pipes are not supported on this target`,
   because the sandbox has no process API.
-- `cmd | getline` streams the command's output on native builds when `RS`
-  is a single character (the default newline) or paragraph mode (`RS=""`):
-  records are returned as soon as the command produces them. With a
-  multi-character regular-expression `RS`, the command's whole output is
-  still read before the first record is split.
+- Input streams (`cmd | getline` on native, standard input and regular input
+  files on native/Node `js`) are read on demand in 64 KiB byte chunks,
+  carrying incomplete multibyte sequences over to the next chunk. When `RS`
+  is a single character (the default newline) or paragraph mode (`RS=""`),
+  records are returned incrementally as data arrives; with a multi-character
+  regular-expression `RS`, the stream's whole output is read to EOF before
+  the first record is split. On `wasm`/`wasm-gc`, standard input is loaded
+  once on first read and served from a shared 64 KiB-slice cursor (shared by
+  bare `getline`, main-input `-`, `getline < "-"` and `getline < "/dev/stdin"`),
+  and each opened regular input file is loaded once per open handle and
+  served in 64 KiB slices.
 - Locale profiles are built in and deterministic rather than read from the
   host's locale archive. Names follow
   `language[_territory][.codeset][@modifier]`: codesets UTF-8/`utf8`,
@@ -249,25 +258,27 @@ list of known deviations.
   reported without a source line number (`syntax error: <detail>`).
 - Under Node.js, the `js` build reads and writes file descriptors 0, 1 and 2
   directly through `node:fs` (`readSync`/`writeSync` with a null position),
-  so main-input standard input, `getline < "/dev/stdin"` and `-f -` work on
-  Windows hosts as well as POSIX hosts (each input stream is read from fd 0
-  to EOF once, not streamed record by record from a live pipe). Writes to
-  `/dev/stderr` go straight to fd 2 as `LC_CTYPE`-encoded bytes without
-  reopening the file or adding a newline, and `/dev/stdout` shares the
-  normal standard-output buffer. Command pipes (`print | cmd`,
-  `cmd | getline`) and `system()` still have no process API on `js` (or on
-  `wasm`/`wasm-gc`).
-- On `wasm` and `wasm-gc` under `moonrun` on Windows hosts (observed with
-  `moonrun`), reading standard input fails because `x/fs` cannot open
-  `/dev/stdin` there
-  (main input with no file operands, `-f -`, and `getline < "/dev/stdin"`).
-  Output through `x/fs` to `/dev/stdout` and `/dev/stderr` also fails on those
-  device files and falls back to the runtime's `println`/`eprintln`: output
-  chunks that do not end in a newline gain one, output is re-encoded as UTF-8
-  by the runtime rather than the locale's `LC_CTYPE` bytes, stderr fallback
-  lands on stdout for `wasm-gc` and on stderr for `wasm` (`printf "abc"` to
-  `/dev/stdout` prints `abc\n` on both). Native builds use the C runtime and
-  are unaffected, and regular files stay exact through `x/fs`.
+  so main-input standard input, `getline < "/dev/stdin"`, `getline < "-"` and
+  `-f -` work on Windows hosts as well as POSIX hosts, streaming records as
+  described above. Writes to `/dev/stderr` go straight to fd 2 as
+  `LC_CTYPE`-encoded bytes without reopening the file or adding a newline,
+  and `/dev/stdout` shares the normal standard-output buffer. Command pipes
+  (`print | cmd`, `cmd | getline`) and `system()` still have no process API
+  on `js` (or on `wasm`/`wasm-gc`).
+- On `wasm` and `wasm-gc` under `moonrun`, standard input (main input with no
+  file operands, `getline < "/dev/stdin"`, `getline < "-"`, `-f -`) works on
+  Windows as well as POSIX hosts through the host's stdin import. On Windows
+  `moonrun` (observed with `moonrun`), output through `x/fs` to `/dev/stdout`
+  and `/dev/stderr` fails on those device files and falls back to the
+  runtime's `println`/`eprintln`: a single trailing newline is stripped
+  before printing so newline-terminated chunks round-trip unchanged, but
+  output chunks that do not end in a newline gain one, output is re-encoded
+  as UTF-8 by the runtime rather than the locale's `LC_CTYPE` bytes (so raw
+  Latin-1/KOI8-R/C bytes are not preserved on that fallback path), and stderr
+  fallback lands on stdout for `wasm-gc` and on stderr for `wasm`
+  (`printf "abc"` to `/dev/stdout` prints `abc\n` on both). Native builds use
+  the C runtime and are unaffected, and regular files stay exact through
+  `x/fs`.
 - On native and Node `js` CLI builds, standard output is streamed through a
   bounded buffer: it is flushed in 64K-character chunks, by `fflush()`,
   `close("/dev/stdout")`, before pipe/system commands, and at exit; native
@@ -316,4 +327,6 @@ public API tests added since; `0.1.8` predates the `interpret` and
 redirects and the regex repeat merging and invalid-code-point escape
 fallback; and `0.1.10` predates `KOI8-R`, `FPAT`, `split` regex-literal
 separators, statement context diagnostics, wasm file-handle redirects and
-Node `js` fd 0/1/2 I/O above; use `0.1.11` or later.
+Node `js` fd 0/1/2 I/O above; `0.1.11` predates the streaming input-file and
+standard-input chunking, `getline < "-"` and wasm/wasm-gc host stdin import
+above; use `0.1.12` or later.

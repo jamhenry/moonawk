@@ -291,6 +291,24 @@ test "locale LC_CTYPE: input decoding drives field splitting and regex" {
   inspect(locale_run(split_prog, utf8_input, utf8), content="4 1\n")
   inspect(locale_run(split_prog, latin_utf8_input, latin), content="5 1\n")
   inspect(locale_run(split_prog, c_utf8_input, c), content="5 0\n")
+  inspect(
+    locale_run(
+      "BEGIN { FS = \"\" } { print NF, $4, length(substr($0, 4, 1)) }", utf8_input,
+      utf8,
+    ),
+    content="4 é 1\n",
+  )
+  inspect(
+    locale_run("BEGIN { FS = \"\" } { print NF, length($4) }", c_utf8_input, c),
+    content="5 1\n",
+  )
+  inspect(
+    locale_run(
+      "{ print match($0, /é/), RSTART, RLENGTH, index($0, \"é\") }", utf8_input,
+      utf8,
+    ),
+    content="4 4 1 4\n",
+  )
   let koi8 = locale_for_lang("ru_RU.KOI8-R")
   let koi_input = koi8.decode(
     locale_bytes([0xCB, 0xCF, 0xD4, 0x20, 0xC4, 0xCF, 0xCD, 0x0A]),
@@ -459,6 +477,13 @@ test "locale LC_NUMERIC: output, input and conversions" {
     _ => ()
   }
   inspect(it.output(), content="2,5 1\n")
+  inspect(
+    locale_run(
+      "BEGIN { CONVFMT = \"%.2f\"; x = 1.23; print (x == \"1,23\"), (x == \"1.23\"), (\"1,5\" < 2) }",
+      "", de,
+    ),
+    content="1 0 1\n",
+  )
 }
 
 ///|

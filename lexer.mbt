@@ -454,50 +454,20 @@ fn Lexer::scan_number(
     }
   }
   let text = String::from_array(self.chars[start:self.pos])
-  self.emit(Number(decimal_value(text)), start, line, line_start)
+  match decimal_value(text) {
+    Some(v) => self.emit(Number(v), start, line, line_start)
+    None => self.emit(Str(text), start, line, line_start)
+  }
 }
 
 ///|
-fn decimal_value(text : String) -> Double {
-  let cs = text.to_array()
-  let n = cs.length()
-  let mut i = 0
-  let mut value = 0.0
-  while i < n && is_digit(cs[i]) {
-    value = value * 10.0 + (cs[i].to_int() - 48).to_double()
-    i = i + 1
+fn decimal_value(text : String) -> Double? {
+  let v = @string.parse_double(text) catch { _ => return None }
+  if v.is_inf() {
+    None
+  } else {
+    Some(v)
   }
-  if i < n && cs[i] == '.' {
-    i = i + 1
-    let mut scale = 0.1
-    while i < n && is_digit(cs[i]) {
-      value = value + (cs[i].to_int() - 48).to_double() * scale
-      scale = scale * 0.1
-      i = i + 1
-    }
-  }
-  if i < n && (cs[i] == 'e' || cs[i] == 'E') {
-    i = i + 1
-    let mut negative = false
-    if i < n && (cs[i] == '+' || cs[i] == '-') {
-      negative = cs[i] == '-'
-      i = i + 1
-    }
-    let mut exponent = 0
-    while i < n && is_digit(cs[i]) {
-      exponent = exponent * 10 + (cs[i].to_int() - 48)
-      i = i + 1
-    }
-    while exponent > 0 {
-      if negative {
-        value = value / 10.0
-      } else {
-        value = value * 10.0
-      }
-      exponent = exponent - 1
-    }
-  }
-  value
 }
 
 ///|

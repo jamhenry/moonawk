@@ -1055,11 +1055,51 @@ fn Parser::parse_ident_or_call(
         }
         self.expect(RParen, "')'")
         self.no_gt = saved
-        if (name == "sub" || name == "gsub") && args.length() == 3 {
-          match args[2] {
-            ENum(_) | EStr(_) | ERegex(_) => self.fail("syntax error")
-            _ => ()
+        match name {
+          "substr" =>
+            if args.length() < 2 || args.length() > 3 {
+              self.fail("substr() expects two or three arguments")
+            }
+          "index" => {
+            if args.length() != 2 {
+              self.fail("index() expects two arguments")
+            }
+            if args[1] is ERegex(_) {
+              self.fail("index() doesn't permit regular expressions")
+            }
           }
+          "match" =>
+            if args.length() != 2 {
+              self.fail("match() expects two arguments")
+            }
+          "split" => {
+            if args.length() < 2 || args.length() > 3 {
+              self.fail("split() expects two or three arguments")
+            }
+            if !(args[1] is EVar(_)) {
+              self.fail("split() second argument must be a variable name")
+            }
+          }
+          "sub" | "gsub" => {
+            if args.length() < 2 || args.length() > 3 {
+              self.fail("sub/gsub expects two or three arguments")
+            }
+            if args.length() == 3 {
+              match args[2] {
+                EVar(_) | EField(_) | EIndex(_, _) => ()
+                _ => self.fail("syntax error")
+              }
+            }
+          }
+          "sprintf" =>
+            if args.length() == 0 {
+              self.fail("sprintf() expects a format argument")
+            }
+          "close" =>
+            if args.length() != 1 {
+              self.fail("close() expects one argument")
+            }
+          _ => ()
         }
         ECall(name, args)
       } else {

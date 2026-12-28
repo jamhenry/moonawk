@@ -1,7 +1,152 @@
 ///|
+#external
+priv type XExternByteArray
+
+///|
+#external
+priv type XByteArrayReadHandle
+
+///|
+fn read_stdin_ffi() -> XExternByteArray = "__moonbit_io_unstable" "read_bytes_from_stdin"
+
+///|
+fn begin_read_byte_array_ffi(s : XExternByteArray) -> XByteArrayReadHandle = "__moonbit_fs_unstable" "begin_read_byte_array"
+
+///|
+fn byte_array_read_byte_ffi(h : XByteArrayReadHandle) -> Int32 = "__moonbit_fs_unstable" "byte_array_read_byte"
+
+///|
+fn finish_read_byte_array_ffi(h : XByteArrayReadHandle) = "__moonbit_fs_unstable" "finish_read_byte_array"
+
+///|
+#warnings("-unused_error_type")
 pub fn read_stdin_bytes() -> Bytes raise AwkError {
-  @fs.read_file_to_bytes("/dev/stdin") catch {
-    @fs.IOError(msg) => raise AwkError("can't read standard input: \{msg}")
+  let extern_bytes = read_stdin_ffi()
+  let handle = begin_read_byte_array_ffi(extern_bytes)
+  let out : Array[Byte] = []
+  while true {
+    let b = byte_array_read_byte_ffi(handle)
+    if b == -1 {
+      break
+    }
+    out.push(b.to_byte())
+  }
+  finish_read_byte_array_ffi(handle)
+  Bytes::from_array(out)
+}
+
+///|
+priv struct WasmFileBuf {
+  data : Bytes
+  mut offset : Int32
+}
+
+///|
+let wasm_input_files : Array[WasmFileBuf?] = []
+
+///|
+priv struct WasmStdinState {
+  mut data : Bytes
+  mut offset : Int32
+  mut loaded : Bool
+}
+
+///|
+let wasm_stdin_state : WasmStdinState = {
+  data: Bytes::from_array([]),
+  offset: 0,
+  loaded: false,
+}
+
+///|
+/// Wasm stdio fallback: caches stdin once and serves 64 KiB slices.
+fn read_stdin_chunk() -> Bytes raise AwkError {
+  if !wasm_stdin_state.loaded {
+    wasm_stdin_state.data = read_stdin_bytes()
+    wasm_stdin_state.offset = 0
+    wasm_stdin_state.loaded = true
+  }
+  let total = wasm_stdin_state.data.length()
+  let start = wasm_stdin_state.offset
+  if start >= total {
+    return Bytes::from_array([])
+  }
+  let mut end = start + 65536
+  if end > total {
+    end = total
+  }
+  let out : Array[Byte] = []
+  let mut i = start
+  while i < end {
+    out.push(wasm_stdin_state.data[i])
+    i = i + 1
+  }
+  wasm_stdin_state.offset = end
+  Bytes::from_array(out)
+}
+
+///|
+/// wasm-gc has no incremental file handles in x/fs, so wasm targets load the
+/// file bytes once per open handle and serve sequential 64 KiB chunks.
+fn open_input_file(name : String) -> Int32 {
+  let is_dir = @fs.is_dir(name) catch { _ => true }
+  if is_dir {
+    return -1
+  }
+  let data = @fs.read_file_to_bytes(name) catch { _ => return -1 }
+  let entry : WasmFileBuf = { data, offset: 0, }
+  let mut i = 0
+  while i < wasm_input_files.length() {
+    if wasm_input_files[i] is None {
+      wasm_input_files[i] = Some(entry)
+      return i
+    }
+    i = i + 1
+  }
+  wasm_input_files.push(Some(entry))
+  wasm_input_files.length() - 1
+}
+
+///|
+fn read_input_chunk(handle : Int32, name : String) -> Bytes raise AwkError {
+  if handle < 0 || handle >= wasm_input_files.length() {
+    raise AwkError("can't read file '\{name}'")
+  }
+  match wasm_input_files[handle] {
+    None => raise AwkError("can't read file '\{name}'")
+    Some(entry) => {
+      let total = entry.data.length()
+      let start = entry.offset
+      if start >= total {
+        return Bytes::from_array([])
+      }
+      let mut end = start + 65536
+      if end > total {
+        end = total
+      }
+      let out : Array[Byte] = []
+      let mut i = start
+      while i < end {
+        out.push(entry.data[i])
+        i = i + 1
+      }
+      entry.offset = end
+      Bytes::from_array(out)
+    }
+  }
+}
+
+///|
+fn close_input_file(handle : Int32) -> Bool {
+  if handle < 0 || handle >= wasm_input_files.length() {
+    return false
+  }
+  match wasm_input_files[handle] {
+    None => false
+    Some(_) => {
+      wasm_input_files[handle] = None
+      true
+    }
   }
 }
 
