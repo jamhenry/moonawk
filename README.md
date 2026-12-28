@@ -329,4 +329,5 @@ fallback; and `0.1.10` predates `KOI8-R`, `FPAT`, `split` regex-literal
 separators, statement context diagnostics, wasm file-handle redirects and
 Node `js` fd 0/1/2 I/O above; `0.1.11` predates the streaming input-file and
 standard-input chunking, `getline < "-"` and wasm/wasm-gc host stdin import
-above; use `0.1.12` or later.
+above; `0.1.12` still has `version()` returning `0.1.11`; use `0.1.13` or
+later.
