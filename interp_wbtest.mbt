@@ -192,6 +192,37 @@ test "arrays" {
     run_awk("BEGIN { a[1]=1; a[2]=2; delete a; print length(a) }", ""),
     content="0\n",
   )
+  let autocreate : Array[(String, String)] = [
+    ("BEGIN { y = a[\"k\"]; print (\"k\" in a), y+0, (y == \"\") }", "1 0 1\n"),
+    ("BEGIN { print a[\"k\"]; print (\"k\" in a) }", "\n1\n"),
+    ("BEGIN { b = (\"x\" in a); print (\"x\" in a), b }", "0 0\n"),
+    ("BEGIN { delete a[\"no\"]; print (\"no\" in a) }", "0\n"),
+    (
+      "BEGIN { SUBSEP=\":\"; x = a[1, 2]; print ((1,2) in a), (\"1:2\" in a) }",
+      "1 1\n",
+    ),
+    (
+      "function f(v) { return v+0 } BEGIN { r = f(a[\"k\"]); print r, (\"k\" in a) }",
+      "0 1\n",
+    ),
+    (
+      "function f(p) { t = p[\"z\"]; return (\"z\" in p) } BEGIN { print f(arr), (\"z\" in arr) }",
+      "1 1\n",
+    ),
+    ("BEGIN { a[\"k\"] += 3; print (\"k\" in a), a[\"k\"] }", "1 3\n"),
+    ("BEGIN { a[\"k\"]++; print (\"k\" in a), a[\"k\"] }", "1 1\n"),
+    (
+      "BEGIN { n = sub(/z/, \"Z\", a[\"new\"]); print n, (\"new\" in a) }", "0 1\n",
+    ),
+    (
+      "BEGIN { x = a[\"p\"]; y = a[\"q\"]; print length(a), (\"p\" in a), (\"q\" in a) }",
+      "2 1 1\n",
+    ),
+  ]
+  for c in autocreate {
+    let (prog, expected) = c
+    inspect(run_awk(prog, ""), content=expected)
+  }
 }
 
 ///|
@@ -261,6 +292,51 @@ test "strnum comparison" {
   inspect(
     run_awk("{ print ($1 < 10), ($1 == 2), ($1 < \"10\") }", "2\n"),
     content="1 1 0\n",
+  )
+  @env.set_env_var("MOONAWK_TEST_ENV_NUM", "042")
+  defer @env.unset_env_var("MOONAWK_TEST_ENV_NUM")
+  @env.set_env_var("MOONAWK_TEST_ENV_ZERO", "0")
+  defer @env.unset_env_var("MOONAWK_TEST_ENV_ZERO")
+  @env.set_env_var("MOONAWK_TEST_ENV_SP", " 42 ")
+  defer @env.unset_env_var("MOONAWK_TEST_ENV_SP")
+  @env.set_env_var("MOONAWK_TEST_ENV_STR", "abc")
+  defer @env.unset_env_var("MOONAWK_TEST_ENV_STR")
+  inspect(
+    run_awk(
+      "BEGIN { print (ENVIRON[\"MOONAWK_TEST_ENV_NUM\"] == 42), (ENVIRON[\"MOONAWK_TEST_ENV_NUM\"] == \"042\"), (!ENVIRON[\"MOONAWK_TEST_ENV_ZERO\"]), (ENVIRON[\"MOONAWK_TEST_ENV_SP\"] == 42), (\"MOONAWK_TEST_ENV_NUM\" in ENVIRON) }",
+      "",
+    ),
+    content="1 1 1 1 1\n",
+  )
+  inspect(
+    run_awk(
+      "BEGIN { print (ENVIRON[\"MOONAWK_TEST_ENV_STR\"] == 0), (!ENVIRON[\"MOONAWK_TEST_ENV_STR\"]), (ENVIRON[\"MOONAWK_TEST_ENV_STR\"] == \"abc\") }",
+      "",
+    ),
+    content="0 0 1\n",
+  )
+  inspect(
+    run_awk(
+      "BEGIN { ENVIRON[\"MOONAWK_TEST_ENV_NUM\"] = \"042\"; print (ENVIRON[\"MOONAWK_TEST_ENV_NUM\"] == 42), (ENVIRON[\"MOONAWK_TEST_ENV_NUM\"] == \"042\") }",
+      "",
+    ),
+    content="0 1\n",
+  )
+  @fs.write_bytes_to_file("042", b"x\n")
+  defer (@fs.remove_file("042") catch { _ => () })
+  inspect(
+    run_awk_ops("{ print (FILENAME == 42), FILENAME }", ["042"], ""),
+    content="1 042\n",
+  )
+  @fs.write_bytes_to_file("moonawk_test_fn_fa", b"x\n")
+  defer (@fs.remove_file("moonawk_test_fn_fa") catch { _ => () })
+  inspect(
+    run_awk_ops(
+      "{ FILENAME = \"042\"; print (FILENAME == 42) }",
+      ["moonawk_test_fn_fa"],
+      "",
+    ),
+    content="0\n",
   )
 }
 
@@ -344,6 +420,34 @@ test "compound assignment" {
 ///|
 test "exit code" {
   inspect(run_awk("BEGIN { exit 3 }", ""), content="")
+  let cases : Array[(String, String, Int32, String)] = [
+    (
+      "BEGIN { exit 5 } END { print \"E1\"; exit } END { print \"E2\" }", "", 5,
+      "E1\n",
+    ),
+    ("{ exit 5 } END { exit }", "a\nb\n", 5, ""),
+    (
+      "function f() { exit } BEGIN { exit 6 } END { f(); print \"no\" }", "", 6,
+      "",
+    ),
+    ("BEGIN { exit 5 } END { exit 0 }", "", 0, ""),
+    ("BEGIN { exit } END { print \"E\" }", "", 0, "E\n"),
+    (
+      "function f() { exit } { f(); print \"no\" } END { print \"END\" }", "a\nb\n",
+      0, "END\n",
+    ),
+  ]
+  for c in cases {
+    let (prog, input, code, out) = c
+    let p = parse_program(prog) catch { ParseError(_) => abort("parse failed") }
+    let it = Interp::new(p, [], locale=Locale::c_utf8())
+    it.set_stdin(input)
+    it.run() catch {
+      _ => abort("unexpected run error")
+    }
+    assert_eq(it.exit_code(), code)
+    assert_eq(it.output(), out)
+  }
 }
 
 ///|
@@ -756,4 +860,31 @@ test "redirect buffering and sync points" {
     ),
     content="a b\nc d\n",
   )
+  let rbin = "moonawk_redirect_rawbin.tmp"
+  defer (@fs.remove_file(rbin) catch { _ => () })
+  @fs.write_bytes_to_file(rbin, b"\xff\xfe\x80")
+  run_awk(
+    "BEGIN { printf \"x\" >> \"moonawk_redirect_rawbin.tmp\"; fflush(\"moonawk_redirect_rawbin.tmp\"); printf \"\" >> \"moonawk_redirect_rawbin.tmp\"; close(\"moonawk_redirect_rawbin.tmp\") }",
+    "",
+  )
+  |> ignore
+  assert_eq(@fs.read_file_to_bytes(rbin), b"\xff\xfe\x80x")
+  let f3 = "moonawk_redirect_reopen.tmp"
+  defer (@fs.remove_file(f3) catch { _ => () })
+  @fs.write_bytes_to_file(f3, b"stale\n")
+  run_awk(
+    "BEGIN { print \"one\" > \"moonawk_redirect_reopen.tmp\"; fflush(\"moonawk_redirect_reopen.tmp\"); fflush(\"moonawk_redirect_reopen.tmp\"); print \"two\" >> \"moonawk_redirect_reopen.tmp\"; close(\"moonawk_redirect_reopen.tmp\"); print \"three\" > \"moonawk_redirect_reopen.tmp\"; fflush(\"moonawk_redirect_reopen.tmp\"); print \"four\" > \"moonawk_redirect_reopen.tmp\"; fflush(\"moonawk_redirect_reopen.tmp\"); close(\"moonawk_redirect_reopen.tmp\") }",
+    "",
+  )
+  |> ignore
+  assert_eq(@fs.read_file_to_string(f3), "three\nfour\n")
+  let f4 = "moonawk_redirect_empty_app.tmp"
+  defer (@fs.remove_file(f4) catch { _ => () })
+  run_awk(
+    "BEGIN { printf \"\" >> \"moonawk_redirect_empty_app.tmp\"; fflush(\"moonawk_redirect_empty_app.tmp\"); close(\"moonawk_redirect_empty_app.tmp\") }",
+    "",
+  )
+  |> ignore
+  assert_true(@fs.path_exists(f4))
+  assert_eq(@fs.read_file_to_bytes(f4), b"")
 }

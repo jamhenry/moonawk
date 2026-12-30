@@ -27,9 +27,7 @@ priv struct Frame {
 priv struct RedirectBuf {
   content : StringBuilder
   append : Bool
-  /// Characters already copied to disk by an append-mode sync.
-  mut written : Int32
-  /// Buffered characters not yet written through `handle`.
+  /// Buffered characters not yet flushed.
   mut pending : Int32
   /// Whether the buffer has been written to disk at least once.
   mut synced : Bool
@@ -206,7 +204,7 @@ pub fn Interp::new(
   globals.set("ARGC", VNum((operands.length() + 1).to_double()))
   let environ : Map[String, Value] = Map([])
   for k, v in @env.get_env_vars() {
-    environ.set(k, VStr(v))
+    environ.set(k, v_input(v, radix=locale.radix))
   }
   arrays.set("ENVIRON", environ)
   let rules = program.rules
@@ -722,7 +720,10 @@ fn Interp::eval(self : Interp, e : Expr) -> Value raise AwkError {
       let m = self.array_ref(name)
       match m.get(key) {
         Some(v) => v
-        None => VUninit
+        None => {
+          m.set(key, VUninit)
+          VUninit
+        }
       }
     }
     ECall(name, args) => self.call(name, args)
@@ -974,7 +975,10 @@ fn Interp::lvalue_get(self : Interp, lv : LValue) -> Value raise AwkError {
       let m = self.array_ref(name)
       match m.get(key) {
         Some(v) => v
-        None => VUninit
+        None => {
+          m.set(key, VUninit)
+          VUninit
+        }
       }
     }
   }
@@ -1135,7 +1139,7 @@ fn Interp::exec_stmt(self : Interp, s : Stmt) -> Unit raise AwkError {
       let c = match code {
         Some(e) =>
           self.eval(e).to_num(radix=self.locale.radix).to_int64().to_int()
-        None => 0
+        None => self.exit_code
       }
       raise ExitSignal(c)
     }
@@ -1835,7 +1839,7 @@ fn Interp::open_next_source(self : Interp) -> Bool raise AwkError {
         }
         None => {
           self.seen_file_operand = true
-          self.globals.set("FILENAME", VStr(arg))
+          self.globals.set("FILENAME", v_input(arg, radix=self.locale.radix))
           if arg == "-" {
             self.stdin_used = true
             self.main_stream = Some(self.get_stdin_stream())
@@ -2029,8 +2033,9 @@ fn Interp::write_named_target(
 /// Redirections keep the first-open mode until close(). On native, js and
 /// wasm targets a buffered file handle is flushed at 64K characters and at
 /// every point where the file must be visible to a command, getline,
-/// fflush() or close(); wasm-gc batches in memory and writes the whole
-/// content at those sync points.
+/// fflush() or close(); wasm-gc buffers in memory until those sync points
+/// (no 64K auto-flush) and rewrites the whole file per sync from the raw
+/// bytes already on disk plus the unsynced tail.
 fn Interp::write_file_target(
   self : Interp,
   name : String,
@@ -2054,7 +2059,6 @@ fn Interp::write_file_target(
       let buf : RedirectBuf = {
         content: StringBuilder(),
         append,
-        written: 0,
         pending: 0,
         synced: false,
         handle,
@@ -2174,32 +2178,26 @@ fn sync_redirect(
   buf : RedirectBuf,
   locale : Locale,
 ) -> Unit raise AwkError {
-  if buf.pending <= 0 && buf.synced {
+  let text = buf.content.to_string()
+  if buf.synced && text.length() == 0 {
     return
   }
-  let all = buf.content.to_string()
-  let total = all.to_array().length()
+  let tail = locale.encode(text)
   try {
-    if buf.append {
-      if buf.written >= total {
-        buf.pending = 0
-        buf.synced = true
-        return
-      }
-      let tail = String::from_array(all.to_array()[buf.written:total])
-      let existing = if @fs.path_exists(name) {
-        locale.decode(@fs.read_file_to_bytes(name))
+    let base : Bytes = if buf.append || buf.synced {
+      if @fs.path_exists(name) {
+        @fs.read_file_to_bytes(name)
       } else {
-        ""
+        b""
       }
-      @fs.write_bytes_to_file(name, locale.encode(existing + tail))
     } else {
-      @fs.write_bytes_to_file(name, locale.encode(all))
+      b""
     }
+    @fs.write_bytes_to_file(name, base + tail)
   } catch {
     @fs.IOError(msg) => raise AwkError("can't write file '\{name}': \{msg}")
   }
-  buf.written = total
+  buf.content.reset()
   buf.pending = 0
   buf.synced = true
 }

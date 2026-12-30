@@ -296,10 +296,15 @@ list of known deviations.
   64K-character chunks, on `fflush()`/`close()`, before `system()`, commands
   and `getline` read files, and at exit. Only `wasm-gc` batches redirected
   files without handles: it syncs at `fflush()`/`close()`, before `system()`
-  or `getline` reads files, and at exit by rewriting the whole file content
-  on disk each time (for `>>` it reads the existing file and writes
-  `existing + tail`), so a loop that flushes after every line is still
-  quadratic on `wasm-gc`.
+  or `getline` reads files, and at exit (no 64K auto-flush, so scripts that
+  never call `fflush()` still write the file only once at close or exit).
+  Because the `wasm-gc` host API only overwrites whole files, each sync with
+  new output appends the newly encoded tail to the raw bytes currently on
+  disk and writes them back in one call (existing bytes are never decoded
+  and re-encoded, the in-memory buffer is released after each sync, and
+  repeated `fflush()` with no new output does no disk writes). A loop that
+  flushes after every line therefore still rewrites a growing file and is
+  quadratic in bytes written on `wasm-gc`.
 
 ## License
 
@@ -329,5 +334,8 @@ fallback; and `0.1.10` predates `KOI8-R`, `FPAT`, `split` regex-literal
 separators, statement context diagnostics, wasm file-handle redirects and
 Node `js` fd 0/1/2 I/O above; `0.1.11` predates the streaming input-file and
 standard-input chunking, `getline < "-"` and wasm/wasm-gc host stdin import
-above; `0.1.12` still has `version()` returning `0.1.11`; use `0.1.13` or
+above; `0.1.12` still has `version()` returning `0.1.11`; `0.1.13` predates
+the POSIX array element auto-creation on non-`in` reads, `ENVIRON` and
+`FILENAME` numeric-string attributes, bare `exit` preserving the previous
+exit status, and the lighter `wasm-gc` redirect sync above; use `0.1.14` or
 later.

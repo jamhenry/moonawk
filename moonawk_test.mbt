@@ -1,6 +1,6 @@
 ///|
 test "version matches moon.mod release" {
-  assert_eq(@moonawk.version(), "0.1.13")
+  assert_eq(@moonawk.version(), "0.1.14")
 }
 
 ///|
